@@ -1,0 +1,209 @@
+# Config-file rules (Plan 10): Kubernetes, docker-compose and Dockerfiles,
+# CloudFormation, Spring application.yml, ASP.NET appsettings.json, and
+# generic secrets in YAML / JSON / TOML. All are keypath rules; see
+# packages/rules-engine/src/keypath.ts for the path syntax.
+rules:
+  - id: iac.container-privileged
+    severity: high
+    languages: [yaml]
+    cwe: CWE-250
+    owasp: "A05:2021"
+    message: "Container runs privileged or shares the host (privileged, privilege escalation, host namespaces, docker socket, SYS_ADMIN)"
+    fix: "Drop privileged / host namespaces, set allowPrivilegeEscalation: false, never mount the docker socket, and add only the capabilities the workload needs."
+    keypath-either:
+      # Kubernetes manifests (a document with an apiVersion).
+      - { path: "**.securityContext.privileged", equals: true, also: [{ path: apiVersion }] }
+      - { path: "**.securityContext.allowPrivilegeEscalation", equals: true, also: [{ path: apiVersion }] }
+      - { path: "**.hostPID", equals: true, also: [{ path: apiVersion }] }
+      - { path: "**.hostNetwork", equals: true, also: [{ path: apiVersion }] }
+      - { path: "**.hostIPC", equals: true, also: [{ path: apiVersion }] }
+      - { path: "**.hostPath.path", matches: '^(/var/run/docker\.sock|/run/docker\.sock|/)$', also: [{ path: apiVersion }] }
+      - { path: "**.securityContext.capabilities.add[*]", matches: '^(SYS_ADMIN|ALL)$', also: [{ path: apiVersion }] }
+      # docker-compose files.
+      - { path: "services.*.privileged", equals: true, file-matches: 'compose[^/]*\.ya?ml$' }
+      - { path: "services.*.pid", equals: host, file-matches: 'compose[^/]*\.ya?ml$' }
+      - { path: "services.*.ipc", equals: host, file-matches: 'compose[^/]*\.ya?ml$' }
+      - { path: "services.*.network_mode", equals: host, file-matches: 'compose[^/]*\.ya?ml$' }
+      - { path: "services.*.volumes[*]", matches: '^/(var/)?run/docker\.sock', file-matches: 'compose[^/]*\.ya?ml$' }
+      - { path: "services.*.cap_add[*]", matches: '^(SYS_ADMIN|ALL)$', file-matches: 'compose[^/]*\.ya?ml$' }
+
+  - id: iac.container-root
+    severity: medium
+    languages: [yaml, dockerfile]
+    cwe: CWE-250
+    owasp: "A05:2021"
+    message: "Container runs as root (no USER in the final Dockerfile stage, USER root, runAsUser: 0 or runAsNonRoot: false)"
+    fix: "Add a non-root USER to the final stage (or use a nonroot base image) and set runAsNonRoot: true / a non-zero runAsUser."
+    keypath-either:
+      # The final stage sets no user and its base image is not a nonroot image.
+      - { path: USER, absent: true, languages: [dockerfile], also: [{ path: "FROM[*]", matches: 'nonroot|:non-root|chainguard', absent: true }] }
+      # The LAST USER is the one the container runs as ("USER root ... USER app" is fine).
+      - { path: "USER[-1]", matches: '^(root|0)(:|\s|$)', languages: [dockerfile] }
+      - { path: "**.securityContext.runAsUser", equals: 0, languages: [yaml], also: [{ path: apiVersion }] }
+      - { path: "**.securityContext.runAsNonRoot", equals: false, languages: [yaml], also: [{ path: apiVersion }] }
+
+  - id: iac.public-bucket
+    severity: high
+    languages: [yaml, json]
+    cwe: CWE-732
+    owasp: "A01:2021"
+    message: "CloudFormation S3 bucket is public (public ACL or public-access block disabled)"
+    fix: "Keep AccessControl private and enable every PublicAccessBlockConfiguration flag; serve public content through a CDN origin access identity."
+    keypath-either:
+      - { path: "Resources.*.Properties.AccessControl", matches: '^Public(Read|ReadWrite)$' }
+      - { path: "Resources.*.Properties.PublicAccessBlockConfiguration.BlockPublicAcls", equals: false }
+      - { path: "Resources.*.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy", equals: false }
+      - { path: "Resources.*.Properties.PublicAccessBlockConfiguration.IgnorePublicAcls", equals: false }
+      - { path: "Resources.*.Properties.PublicAccessBlockConfiguration.RestrictPublicBuckets", equals: false }
+
+  - id: iac.debug-config
+    severity: medium
+    languages: [yaml, json, properties]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug / diagnostic exposure enabled in application config (stack traces, all actuator endpoints, H2 console, detailed errors)"
+    fix: "Never include stack traces in responses, expose only the health / info actuator endpoints, disable the H2 console and detailed errors outside development."
+    keypath-either:
+      - { path: server.error.include-stacktrace, equals: always, file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: management.endpoints.web.exposure.include, equals: "*", file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: "management.endpoints.web.exposure.include[*]", equals: "*", file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: spring.h2.console.enabled, equals: true, file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: DetailedErrors, equals: true, file-matches: '(^|/)appsettings[^/]*\.json$' }
+      # .properties values are unquoted text to the end of the line: anchored matches instead of equals.
+      - { path: server.error.include-stacktrace, matches: '^always\b', file-matches: '(^|/)application[^/]*\.properties$' }
+      - { path: management.endpoints.web.exposure.include, matches: '^\*($|[\s#,])', file-matches: '(^|/)application[^/]*\.properties$' }
+      - { path: spring.h2.console.enabled, matches: '^true\b', file-matches: '(^|/)application[^/]*\.properties$' }
+
+  - id: iac.allowed-hosts-wildcard
+    severity: low
+    languages: [json]
+    cwe: CWE-183
+    owasp: "A05:2021"
+    message: "ASP.NET Core AllowedHosts is \"*\": host filtering is off (host-header poisoning of generated links)"
+    fix: "List the host names the application serves in AllowedHosts."
+    file-matches: '(^|/)appsettings[^/]*\.json$'
+    keypath: { path: AllowedHosts, equals: "*" }
+
+  - id: iac.tls-config
+    severity: medium
+    languages: [yaml, properties]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Weak transport configuration (TLS 1.0 / 1.1 enabled, or the ingress HTTPS redirect disabled)"
+    fix: "Enable only TLS 1.2 and 1.3, and keep the ingress ssl-redirect on."
+    keypath-either:
+      - { path: 'metadata.annotations."nginx.ingress.kubernetes.io/ssl-redirect"', equals: "false" }
+      - { path: 'metadata.annotations."nginx.ingress.kubernetes.io/force-ssl-redirect"', equals: "false" }
+      - { path: server.ssl.enabled-protocols, matches: '(^|[,\s])TLSv1(\.1)?($|[,\s])', file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: "server.ssl.enabled-protocols[*]", matches: '^TLSv1(\.1)?$', file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: server.ssl.enabled-protocols, matches: '(^|[,\s])TLSv1(\.1)?($|[,\s])', file-matches: '(^|/)application[^/]*\.properties$' }
+
+  - id: iac.cors-config
+    severity: medium
+    languages: [yaml, properties]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "Spring CORS config allows any origin with credentials"
+    fix: "List the exact origins that may call the API; never combine a wildcard origin with credentials."
+    keypath-either:
+      - { path: spring.web.cors.allowed-origins, equals: "*", also: [{ path: spring.web.cors.allow-credentials, equals: true }], file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: spring.web.cors.allowed-origin-patterns, equals: "*", also: [{ path: spring.web.cors.allow-credentials, equals: true }], file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: management.endpoints.web.cors.allowed-origins, equals: "*", also: [{ path: management.endpoints.web.cors.allow-credentials, equals: true }], file-matches: '(^|/)application[^/]*\.ya?ml$' }
+      - { path: spring.web.cors.allowed-origins, matches: '^\*($|[\s#,])', also: [{ path: spring.web.cors.allow-credentials, matches: '^true\b' }], file-matches: '(^|/)application[^/]*\.properties$' }
+      - { path: spring.web.cors.allowed-origin-patterns, matches: '^\*($|[\s#,])', also: [{ path: spring.web.cors.allow-credentials, matches: '^true\b' }], file-matches: '(^|/)application[^/]*\.properties$' }
+
+  - id: iac.secret-in-config
+    severity: high
+    languages: [yaml, json, toml, properties]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Hard-coded credential in a config file (a password / secret / key / token setting with a literal value)"
+    fix: "Load the value from the environment or a secret store (${ENV_VAR}, a mounted secret, a vault reference)."
+    # Heuristic: the value must look like a secret — printable ASCII, no spaces,
+    # 8+ characters with a digit or a symbol (UI labels such as "Passwort" or
+    # CJK text in i18n files are not), and not a placeholder / reference.
+    # Translation, example, sample, fixture and mock files hold UI strings or
+    # documentation, not deployed settings; so do OpenAPI `example` blocks.
+    # .properties: only Spring application / bootstrap files — resource bundles (messages_de.properties)
+    # beside them hold UI labels (final review I7).
+    file-matches: '^(?!(.*/)?(i18n|locales?|lang|translations?|l10n|examples?|samples?|fixtures?|mocks?)/)(?!.*\.(example|sample|template|dist)\.[^/]*$)(?!(.*/)?(?!(application|bootstrap)[^/]*\.properties$)[^/]*\.properties$)'
+    keypath:
+      path: "**.*"
+      # Suffix match, so camelCase / PascalCase keys (SmtpPassword, JwtSecret) count.
+      key-matches: '(password|passwd|pwd|secret|api_?key|apikey|access_?key|private_?key|secret_?key|token|client_?secret)$'
+      trail-not-matches: '^examples?$'
+      matches: '^(?=[\x21-\x7e]{8,}$)(?=.*[\d\W_]).*$'
+      not-matches: '^(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|<.*>|%.*%|ENC\(.*\)|vault:.*|changeme|change_me|password\w*|secret\w*|your[_-].*|example.*|[_*xX#.-]{3,}|\*+|not[_-]?(supplied|provided|set)|true|false|null|none|/.*)$'
+
+  - id: iac.rails-secret
+    severity: high
+    languages: [yaml]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Rails secret_key_base is hard-coded in a YAML config file (anyone with the repository can forge signed and encrypted cookies and sessions)"
+    fix: "Read it from the environment (<%= ENV[\"SECRET_KEY_BASE\"] %>) or Rails encrypted credentials, and rotate the exposed value."
+    # A separate rule, not a wider iac.secret-in-config key regex (which misses
+    # secret_key_base: it ends in _base), so that rule's findings never move.
+    # secret_token is iac.secret-in-config's (its key ends in token): not
+    # repeated here, so one value is reported once. Only secret key bases
+    # (secret_key_base, devise_secret_key_base): a bare *_key_base is not one.
+    # Rails YAML config (config/secrets.yml, config/*.yml) and secrets*.yml
+    # files, minus the example / sample / fixture paths iac.secret-in-config
+    # skips; the test / development / cucumber keys hold throwaway values. An
+    # ERB value (<%= ENV[...] %>) is excluded by the placeholder shape; an
+    # ERB-headed file that does not parse as YAML stays invisible until the E5
+    # pre-parse hook.
+    file-matches: '^(?!(.*/)?(i18n|locales?|lang|translations?|l10n|examples?|samples?|fixtures?|mocks?)/)(?!.*\.(example|sample|template|dist)\.[^/]*$)(.*/)?(config/[^/]*|secrets[^/]*)\.ya?ml$'
+    keypath:
+      path: "**.*"
+      key-matches: '^(secret|\w+_secret)_key_base$'
+      trail-not-matches: '^(test|development|cucumber)$'
+      matches: '^(?=[\x21-\x7e]{8,}$)(?=.*[\d\W_]).*$'
+      not-matches: '^(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|<.*>|%.*%|ENC\(.*\)|vault:.*|changeme|change_me|password\w*|secret\w*|your[_-].*|example.*|[_*xX#.-]{3,}|\*+|not[_-]?(supplied|provided|set)|true|false|null|none|/.*)$'
+
+  - id: iac.aspnet-config
+    severity: medium
+    languages: [xml]
+    cwe: CWE-1004
+    owasp: "A05:2021"
+    message: "ASP.NET web.config weakens cookies or errors (cookies without HttpOnly / requireSSL, custom errors off, debug compilation, tracing)"
+    fix: "Set <httpCookies httpOnlyCookies=\"true\" requireSSL=\"true\"/>, customErrors mode=\"RemoteOnly\" or \"On\", compilation debug=\"false\" and trace enabled=\"false\"."
+    # web.config, app.config and their transforms (web.Release.config).
+    file-matches: '(^|/)([\w-]+\.)?(web|app)(\.[\w-]+)?\.config$'
+    keypath-either:
+      - { path: configuration.system.web.httpCookies.@httpOnlyCookies, not-matches: '^true$' }
+      # A classic ASP.NET ROOT config (it declares <compilation>; a sub-directory web.config inherits the
+      # root) with no httpCookies setting: cookies default to script-readable.
+      # Not in a transform (web.Release.config): a partial document, so "absent" means nothing (final review I6).
+      - { path: configuration.system.web.httpCookies.@httpOnlyCookies, absent: true, also: [{ path: configuration.system.web.compilation }], file-matches: '(^|/)([\w-]+\.)?(web|app)\.config$' }
+      - { path: configuration.system.web.httpCookies.@requireSSL, matches: '^false$' }
+      - { path: configuration.system.web.customErrors.@mode, matches: '^off$' }
+      - { path: configuration.system.web.compilation.@debug, matches: '^true$' }
+      - { path: configuration.system.web.trace.@enabled, matches: '^true$' }
+
+  - id: iac.java-webxml
+    severity: medium
+    languages: [xml]
+    cwe: CWE-1004
+    owasp: "A05:2021"
+    message: "web.xml session cookie is not HttpOnly or not Secure (cookie-config http-only / secure false or missing)"
+    fix: "Declare <session-config><cookie-config><http-only>true</http-only><secure>true</secure></cookie-config></session-config>."
+    file-matches: '(^|/)([\w-]+\.)?web\.xml$'
+    keypath-either:
+      - { path: "web-app.session-config.cookie-config.http-only.#text", matches: '^false$' }
+      - { path: "web-app.session-config.cookie-config.http-only.#text", absent: true, also: [{ path: web-app }] }
+      - { path: "web-app.session-config.cookie-config.secure.#text", matches: '^false$' }
+      - { path: "web-app.session-config.cookie-config.secure.#text", absent: true, also: [{ path: web-app }] }
+
+  - id: iac.android-manifest
+    severity: medium
+    languages: [xml]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "AndroidManifest.xml ships a debuggable build, allows cleartext HTTP, or allows app-data backup"
+    fix: "Remove android:debuggable (the build type sets it), set android:usesCleartextTraffic=\"false\" (or a network security config) and android:allowBackup=\"false\" for apps holding secrets."
+    file-matches: 'AndroidManifest\.xml$'
+    keypath-either:
+      - { path: "manifest.application.@android:debuggable", matches: '^true$' }
+      - { path: "manifest.application.@android:usesCleartextTraffic", matches: '^true$' }
+      - { path: "manifest.application.@android:allowBackup", matches: '^true$' }

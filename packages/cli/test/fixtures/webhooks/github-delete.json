@@ -1,0 +1,21 @@
+{
+  "ref": "refs/heads/feature/old",
+  "before": "0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+  "after": "0000000000000000000000000000000000000000",
+  "created": false,
+  "deleted": true,
+  "forced": false,
+  "base_ref": null,
+  "commits": [],
+  "head_commit": null,
+  "repository": {
+    "id": 35129377,
+    "name": "app",
+    "full_name": "acme/app",
+    "private": true,
+    "clone_url": "https://github.com/acme/app.git",
+    "default_branch": "main"
+  },
+  "pusher": { "name": "ada", "email": "ada@example.test" },
+  "sender": { "login": "ada", "id": 2 }
+}

@@ -1,0 +1,12 @@
+services:
+  agent:
+    image: agent:1
+    privileged: true # expect-finding: iac.container-privileged
+    pid: host # expect-finding: iac.container-privileged
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock # expect-finding: iac.container-privileged
+      - ./data:/data
+  web:
+    image: web:1
+    privileged: false
+    network_mode: bridge

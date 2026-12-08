@@ -1,0 +1,12 @@
+@* C# rules run on view code; controller-only (route) rules do not. *@
+@using System.Data.SqlClient
+@{
+    var id = Request.QueryString["id"];
+    var cmd = new SqlCommand("SELECT * FROM orders WHERE id=" + id, conn); @* expect-finding: cs.sql-injection covers: Razor view code *@
+    var hash = MD5.Create(); @* expect-finding: cs.weak-hash-md5 *@
+}
+<p>@id</p>
+@functions {
+    [HttpPost]
+    public ActionResult Save(string name) { return null; }
+}

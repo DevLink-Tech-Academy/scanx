@@ -1,0 +1,19 @@
+@model Shop.Models.Profile
+@inject Shop.Services.IClock Clock
+@* An ASP.NET Core MVC view: the form tag helper (asp-* routing or no action attribute) and Html.BeginForm emit the token; a plain action="..." form does not. *@
+<form method="post" asp-action="Delete">
+    <button>Delete</button>
+</form>
+<form method="post" action="/profile/rename"> @* expect-finding: cs.view-form-no-antiforgery *@
+    <input name="n" />
+</form>
+<form method="post" action="/profile/rename" asp-antiforgery="true">
+    <input name="n" />
+</form>
+@using (Html.BeginForm("Save", "Profile", FormMethod.Post))
+{
+    <input name="a" />
+}
+<form method="post" asp-action="Purge" asp-antiforgery="false"> @* expect-finding: cs.view-form-no-antiforgery *@
+    <button>Purge</button>
+</form>

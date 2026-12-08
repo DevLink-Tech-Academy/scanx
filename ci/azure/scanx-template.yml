@@ -1,0 +1,70 @@
+# scanx pipeline template: scan the repository, gate on NEW findings, record the scan in
+# scan history and email the PDF report to the committer.
+#
+# A repository's pipeline extends it (see azure-pipelines.example.yml); a build-validation
+# branch policy (apply-branch-policies.ps1) makes it block pull requests.
+# Runs in the self-hosted agent pool `scanx` (scanx on PATH). Secrets live in the variable
+# group `scanx`: SCANX_DB_URL, SCANX_SMTP_HOST, SCANX_SMTP_PORT, SCANX_SMTP_USER,
+# SCANX_SMTP_PASSWORD, SCANX_SMTP_FROM (mark the password / URL as secret).
+# Central config (optional): `config` is the path of a scanx.yaml inside the central CI
+# repository (the `scanx` repository resource the pipeline already declares). It is checked
+# out next to the code (not inside it) and the scan uses it via --config: the repository's
+# own scanx.yaml may then only add exclude entries, which the report lists.
+parameters:
+  - name: config
+    type: string
+    default: ""
+
+stages:
+  - stage: scanx
+    displayName: scanx
+    jobs:
+      - job: scan
+        displayName: scanx scan
+        pool:
+          name: scanx
+        timeoutInMinutes: 60
+        variables:
+          - group: scanx
+        steps:
+          # `path: s` keeps the code in the default sources directory when a second repository is checked out.
+          - checkout: self
+            fetchDepth: 0
+            persistCredentials: false
+            path: s
+
+          - ${{ if ne(parameters.config, '') }}:
+            - checkout: scanx
+              path: scanx-central
+              persistCredentials: false
+
+          - bash: |
+              BRANCH="${SYSTEM_PULLREQUEST_SOURCEBRANCH:-$BUILD_SOURCEBRANCH}"
+              BRANCH="${BRANCH#refs/heads/}"
+              CONFIG=()
+              if [ -n "$SCANX_CONFIG" ]; then CONFIG=(--config "$AGENT_BUILDDIRECTORY/scanx-central/$SCANX_CONFIG"); fi
+              scanx scan . --format pdf --output "$BUILD_ARTIFACTSTAGINGDIRECTORY/scanx-report.pdf" --email --fail-on-new --require-history --branch "$BRANCH" --scan-id-file "$BUILD_ARTIFACTSTAGINGDIRECTORY/scanx-scan-id" "${CONFIG[@]}"
+            displayName: scanx scan
+            workingDirectory: $(Build.SourcesDirectory)
+            env:
+              SCANX_CONFIG: ${{ parameters.config }}
+              SCANX_DB_URL: $(SCANX_DB_URL)
+              SCANX_SMTP_HOST: $(SCANX_SMTP_HOST)
+              SCANX_SMTP_PORT: $(SCANX_SMTP_PORT)
+              SCANX_SMTP_USER: $(SCANX_SMTP_USER)
+              SCANX_SMTP_PASSWORD: $(SCANX_SMTP_PASSWORD)
+              SCANX_SMTP_FROM: $(SCANX_SMTP_FROM)
+
+          - bash: |
+              if [ -s "$BUILD_ARTIFACTSTAGINGDIRECTORY/scanx-scan-id" ]; then scanx history export "$(cat "$BUILD_ARTIFACTSTAGINGDIRECTORY/scanx-scan-id")" --format json > "$BUILD_ARTIFACTSTAGINGDIRECTORY/scanx-report.json"; else echo "scanx: the scan was not recorded; no JSON report"; fi
+            displayName: scanx JSON report
+            condition: always()
+            env:
+              SCANX_DB_URL: $(SCANX_DB_URL)
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish reports
+            condition: always()
+            inputs:
+              targetPath: $(Build.ArtifactStagingDirectory)
+              artifact: scanx-report

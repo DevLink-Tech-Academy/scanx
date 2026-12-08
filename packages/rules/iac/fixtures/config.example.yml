@@ -1,0 +1,3 @@
+# Not a deployment: an example config.
+db:
+  password: my-db-pass-1

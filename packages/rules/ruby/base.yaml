@@ -1,0 +1,1665 @@
+# Ruby / Rails pack.
+#
+# Shared source set: every taint rule in this pack inherits these (a rule opts
+# out with `inherit-sources: false`). Rails and Sinatra share the request object
+# names, so one set serves both.
+#
+# PATTERN NOTES (spec §5.1, ruby.ts header):
+#   - One `call` node covers every call form, so parens never matter:
+#     `system($DATA)` matches `system "ls #{d}"`.
+#   - A symbol slot cannot hold a metavariable (`:$X` is a dead pattern): write
+#     `$S` plus a constraint matching `^:name$`.
+#   - `is-not-literal` judges an interpolated string and a heredoc literal, so
+#     injection rules here are taint rules; heredoc SQL reaches them through
+#     the executor's detached-operand hook.
+extends-sources:
+  languages: [ruby]
+  sources:
+    # `params` is a bare identifier (not a call): containment taints
+    # params[:x], params[:a][:b], params.require(:u).permit(...), params.fetch(:x).
+    - { pattern: "params" }
+    - { pattern: "request.params" }
+    - { pattern: "request.query_parameters" }
+    - { pattern: "request.request_parameters" }
+    - { pattern: "request.path_parameters" }
+    - { pattern: "request.body" }
+    - { pattern: "request.raw_post" }
+    - { pattern: "request.query_string" }
+    - { pattern: "request.fullpath" }
+    - { pattern: "request.url" }
+    - { pattern: "request.original_url" }
+    - { pattern: "request.referer" }
+    - { pattern: "request.referrer" }
+    - { pattern: "request.user_agent" }
+    - { pattern: "request.headers[$X]" }
+    - { pattern: "request.env[$X]" }
+    - { pattern: "request.cookies[$X]" }
+    - { pattern: "request.host" }
+    - { pattern: "request.host_with_port" }
+    # A client-supplied header behind a proxy (X-Forwarded-For).
+    - { pattern: "request.remote_ip" }
+    - { pattern: "request.content_type" }
+    # Plain and permanent cookies are client-controlled. NOT cookies.signed /
+    # cookies.encrypted (the server signs them) and NOT session[...] (the
+    # default CookieStore is signed and encrypted; spec D2).
+    - { pattern: "cookies[$X]" }
+    - { pattern: "cookies.permanent[$X]" }
+rules:
+  - id: rb.sql-injection
+    severity: critical
+    languages: [ruby]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: 'User-controlled data reaches a SQL query'
+    fix: 'Use hash conditions (where(id: x)) or bound placeholders (where("id = ?", x)); never interpolate request data into SQL text.'
+    # KNOWN LIMIT: a hash condition held in a variable (`conds = { name: x };
+    # where(conds)`) is judged by its text (`conds`), so it still reports.
+    constraints:
+      # ActiveRecord query methods that take a SQL fragment as their first
+      # argument and whose names no common library shares: any receiver.
+      - { metavar: AR, matches: "^(where|not|rewhere|having|order|reorder|group|reselect|joins|pluck|find_by|delete_by|destroy_by|update_all|delete_all|find_by_sql|count_by_sql)$" }
+      # Names other APIs share (File.exists?, a lock manager's lock, a mail's
+      # from, IO.select): only on a model-like receiver — a constant (not a
+      # core IO / file / process class) or a chain through a query method.
+      - { metavar: ARX, matches: "^(select|from|lock|exists\\?)$" }
+      - { metavar: MR, matches: "^(?!(File|Dir|FileTest|IO|Pathname|Kernel|Process|Socket|Mail|Redis)(\\.|$))([A-Z]\\w*(::[A-Z]\\w*)*(\\.[\\s\\S]*)?|[\\s\\S]*\\.(where|joins|includes|order|group|having|limit|offset|rewhere|reorder|unscoped|left_joins|left_outer_joins|eager_load|preload|distinct|all|none)(\\([\\s\\S]*\\))?)$" }
+      # calculate(:sum, column): only with an ActiveRecord operation.
+      - { metavar: OP, matches: "^:(sum|count|average|minimum|maximum)$" }
+      # The raw connection's query methods (execute is generic: its receiver is
+      # constrained separately below).
+      - { metavar: RAW, matches: "^(exec_query|select_all|select_one|select_value|select_values|select_rows|exec_update|exec_delete|exec_insert)$" }
+      # Receiver names below accept an @ivar / @@cvar / $global prefix.
+      - { metavar: CONN, matches: "^(.*\\.)?[@$]{0,2}(connection|conn|db|DB|database|\\w+_(conn|connection|db))$" }
+      # Sequel: a dataset-named receiver (a hash lookup `h[k]` is no query).
+      - { metavar: SQDB, matches: "^[@$]{0,2}(DB|db|sequel|\\w+_db|DATABASE)$" }
+      # pg / mysql2 connections and clients.
+      - { metavar: PGM, matches: "^(exec|exec_params|async_exec|query)$" }
+      - { metavar: PG, matches: "^[@$]{0,2}(conn|connection|pg|client|mysql|db|\\w+_(conn|connection|client|db))$" }
+      # A hash / keyword condition is not SQL text: where(id: x), where(id:x),
+      # where(:id => x), where("id" => x), where({ ... }), where(**opts).
+      - { metavar: DATA, matches: '^(?!\{|\*\*|[\w?!]+:(?!:)|:\w+\s*=>|["''][^"'']*["'']\s*=>)' }
+      # Nor a strong-parameters hash: where(params.permit(:a)), .slice(...), .to_h.
+      - { metavar: DATA, matches: "^(?![\\s\\S]*\\.(permit|slice|to_h|to_unsafe_h)(\\([^()]*\\))?$)" }
+      # Nor the array form whose SQL text is a plain literal or a variable:
+      # where(["id = ?", x]), find_by_sql([sql, x]). (A variable holding
+      # interpolated SQL in that slot is a false negative.)
+      - { metavar: DATA, matches: '^(?!\[\s*("(?:[^"\\#]|\\.|#(?!\{))*"|''[^'']*''|[@$]{0,2}[A-Za-z_]\w*)\s*,)' }
+      # sanitizer-only: a mysql2 client's escape.
+      - { metavar: ESCC, matches: "^[@$]{0,2}(conn|connection|client|mysql|db|\\w+_(conn|connection|client|db))$" }
+      - { metavar: SQS, matches: "^sanitize_sql(_array|_like|_for_conditions)?$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$M.$AR($DATA, ...)" }
+        - { pattern: "$MR.$ARX($DATA, ...)" }
+        - { pattern: "$MR.calculate($OP, $DATA, ...)" }
+        - { pattern: "$C.$RAW($DATA, ...)" }
+        - { pattern: "$CONN.execute($DATA, ...)" }
+        - { pattern: "Arel.sql($DATA)" }
+        - { pattern: "$SQDB[$DATA]" }
+        - { pattern: "$SQDB.run($DATA, ...)" }
+        - { pattern: "$SQDB.fetch($DATA, ...)" }
+        - { pattern: "Sequel.lit($DATA, ...)" }
+        - { pattern: "$PG.$PGM($DATA, ...)" }
+      sanitizers:
+        - { pattern: "$X.to_i" }
+        - { pattern: "$X.to_f" }
+        - { pattern: "Integer($X, ...)" }
+        - { pattern: "Float($X, ...)" }
+        - { pattern: "$SQS($X, ...)" }
+        - { pattern: "$M.$SQS($X, ...)" }
+        - { pattern: "$C.quote($X)" }
+        - { pattern: "$C.quote_column_name($X)" }
+        - { pattern: "$C.quote_table_name($X)" }
+        - { pattern: "$ESCC.escape($X)" }
+  - id: rb.cmd-injection
+    severity: critical
+    languages: [ruby]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    # argv policy (as py / kt): a tainted program, shell command line OR argv
+    # entry is reported (an argv entry is argument injection, CWE-88 class).
+    message: "User-controlled data reaches command execution (program, shell command line or an argv entry: argument injection)"
+    fix: 'Avoid the shell; pass a fixed program and an argument list, and Shellwords.escape any untrusted value that must reach a command line.'
+    constraints:
+      - { metavar: KX, matches: "^(system|exec|spawn)$" }
+      - { metavar: KR, matches: "^(Kernel|Process)$" }
+      - { metavar: O3, matches: "^(popen3|popen2|popen2e|capture2|capture2e|capture3|pipeline|pipeline_r|pipeline_w|pipeline_rw|pipeline_start)$" }
+      # Backticks and %x{}: the whole subshell node (a pattern cannot spell "any
+      # interpolation inside backticks"); taint is judged over the whole node.
+      - { metavar: BT, matches: "^(`[^`]*`|%x[{(\\[<|!][\\s\\S]*[})\\]>|!])$" }
+      # Kernel#open runs a command when the path starts with a pipe.
+      - { metavar: PIPE, matches: '^["'']\s*\|' }
+    taint:
+      sources: []
+      sinks:
+        # One clause per position: a leading `...` binds only the first split.
+        - { pattern: "$KX($DATA, ...)" }
+        - { pattern: "$KX($A1, $DATA, ...)" }
+        - { pattern: "$KX($A1, $A2, $DATA, ...)" }
+        - { pattern: "$KX($A1, $A2, $A3, $DATA, ...)" }
+        - { pattern: "$KX($A1, $A2, $A3, $A4, $DATA, ...)" }
+        - { pattern: "$KR.$KX($DATA, ...)" }
+        - { pattern: "$KR.$KX($A1, $DATA, ...)" }
+        - { pattern: "$KR.$KX($A1, $A2, $DATA, ...)" }
+        - { pattern: "$KR.$KX($A1, $A2, $A3, $DATA, ...)" }
+        - { pattern: "$BT" }
+        - { pattern: "IO.popen($DATA, ...)" }
+        - { pattern: "IO.popen($A1, $DATA, ...)" }
+        - { pattern: "Open3.$O3($DATA, ...)" }
+        - { pattern: "Open3.$O3($A1, $DATA, ...)" }
+        - { pattern: "Open3.$O3($A1, $A2, $DATA, ...)" }
+        - { pattern: "Open3.$O3($A1, $A2, $A3, $DATA, ...)" }
+        - { pattern: "PTY.spawn($DATA, ...)" }
+        - { pattern: "PTY.spawn($A1, $DATA, ...)" }
+        - { pattern: "open($PIPE, ...)" }
+      sanitizers:
+        - { pattern: "Shellwords.escape($X)" }
+        - { pattern: "Shellwords.shellescape($X)" }
+        - { pattern: "Shellwords.join($X)" }
+        - { pattern: "Shellwords.shelljoin($X)" }
+        - { pattern: "$X.shellescape" }
+        - { pattern: "$X.to_i" }
+  - id: rb.code-injection
+    severity: high
+    languages: [ruby]
+    cwe: CWE-95
+    owasp: "A03:2021"
+    message: 'User-controlled data is evaluated as Ruby code'
+    fix: 'Never eval request data; map the user''s choice to a fixed set of operations, or parse data with a real parser.'
+    constraints:
+      - { metavar: EV, matches: "^(eval|instance_eval|class_eval|module_eval)$" }
+    taint:
+      sources: []
+      sinks:
+        # The block forms (class_eval { ... }) take no arguments: no match.
+        - { pattern: "$EV($DATA, ...)" }
+        - { pattern: "$O.$EV($DATA, ...)" }
+        - { pattern: "RubyVM::InstructionSequence.compile($DATA, ...)" }
+        - { pattern: "RubyVM::InstructionSequence.new($DATA, ...)" }
+      sanitizers:
+        - { pattern: "$X.to_i" }
+        - { pattern: "$X.to_f" }
+        - { pattern: "Integer($X, ...)" }
+        - { pattern: "Float($X, ...)" }
+  - id: rb.unsafe-reflection
+    severity: high
+    languages: [ruby]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: 'Untrusted data selects a class, constant, method or instance variable (unsafe reflection)'
+    fix: 'Map user input to an allowlist of classes or methods; never resolve a constant or method by a request-supplied name.'
+    constraints:
+      - { metavar: CZ, matches: "^(constantize|safe_constantize)$" }
+      # Socket#send / BasicSocket#send transmit data: not a dispatch.
+      - { metavar: O, matches: "^(?![@$]{0,2}\\w*([Ss]ock|SOCK|udp|UDP|tcp|TCP))" }
+      - { metavar: RF, matches: "^(send|__send__|public_send|try|try!|method|public_method|instance_variable_get|instance_variable_set|const_get)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$DATA.$CZ" }
+        - { pattern: "$O.$RF($DATA, ...)" }
+        - { pattern: "$RF($DATA, ...)" }
+  - id: rb.template-injection
+    severity: critical
+    languages: [ruby]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: 'User-controlled data is compiled as a server-side template (template injection)'
+    fix: 'Never build template TEXT from request data; render a fixed template and pass user data as locals.'
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "render(..., inline: $DATA, ...)" }
+        - { pattern: "ERB.new($DATA, ...)" }
+        - { pattern: "Erubi::Engine.new($DATA, ...)" }
+        - { pattern: "Erubis::Eruby.new($DATA, ...)" }
+        - { pattern: "Haml::Engine.new($DATA, ...)" }
+        - { pattern: "Haml::Template.new($DATA, ...)" }
+        # Slim::Template.new { text } is omitted: its block form is unverified
+        # (spec §5.4).
+        # Liquid runs at this rule's severity although the spec rates it low:
+        # Liquid is designed for untrusted templates, but a request-built one
+        # still lets the client choose what the template reads.
+        - { pattern: "Liquid::Template.parse($DATA, ...)" }
+  - id: rb.file-inclusion
+    severity: critical
+    languages: [ruby]
+    cwe: CWE-98
+    owasp: "A03:2021"
+    message: 'User-controlled data selects a file to render or load as code (file inclusion)'
+    fix: 'Render or load only from a fixed allowlist keyed by the user''s choice; never pass request data to render file:/template:, require or load.'
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "render(..., file: $DATA, ...)" }
+        - { pattern: "render(..., template: $DATA, ...)" }
+        # Receiver-less only: YAML.load / JSON.load are other families.
+        - { pattern: "require($DATA)" }
+        - { pattern: "require_relative($DATA)" }
+        - { pattern: "load($DATA, ...)" }
+        - { pattern: "Kernel.load($DATA, ...)" }
+        - { pattern: "Kernel.require($DATA)" }
+      sanitizers:
+        - { pattern: "$X.to_i" }
+  - id: rb.xpath-injection
+    severity: high
+    languages: [ruby]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: 'User-controlled data is built into an XPath expression (XPath injection)'
+    fix: 'Use XPath variable bindings (doc.xpath("//u[@n=$n]", nil, n: value)); never interpolate request data into the expression.'
+    constraints:
+      - { metavar: NX, matches: "^(xpath|at_xpath)$" }
+      - { metavar: RX, matches: "^(first|match|each)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$D.$NX($DATA, ...)" }
+        - { pattern: "REXML::XPath.$RX($D, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "$X.to_i" }
+  - id: rb.ldap-injection
+    severity: high
+    languages: [ruby]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: 'User-controlled data is built into an LDAP search filter (LDAP injection)'
+    fix: 'Build filters with Net::LDAP::Filter.equals (which escapes) or Net::LDAP::Filter.escape each value.'
+    constraints:
+      # Filter.eq / ne / ge / le pass the value unescaped (equals / begins /
+      # ends / contains escape it).
+      - { metavar: LF, matches: "^(construct|from_rfc2254|from_rfc4515)$" }
+      - { metavar: LFV, matches: "^(eq|ne|ge|le)$" }
+      # An LDAP connection (Product.search(filter: ...) is no directory search).
+      - { metavar: L, matches: "^[@$]{0,2}(\\w*_)?([Ll]dap|LDAP|conn|connection)(_\\w*)?$|^Net::LDAP\\.new\\b" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Net::LDAP::Filter.$LF($DATA, ...)" }
+        - { pattern: "Net::LDAP::Filter.$LFV($A, $DATA, ...)" }
+        - { pattern: "$L.search(..., filter: $DATA, ...)" }
+      sanitizers:
+        - { pattern: "Net::LDAP::Filter.escape($X)" }
+        - { pattern: "Net::LDAP::Filter.equals($A, $X)" }
+        - { pattern: "Net::LDAP::Filter.begins($A, $X)" }
+        - { pattern: "Net::LDAP::Filter.ends($A, $X)" }
+        - { pattern: "Net::LDAP::Filter.contains($A, $X)" }
+  - id: rb.regex-injection
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: 'User-controlled data is compiled as a regular expression (ReDoS / regex injection)'
+    fix: 'Regexp.escape request data before it reaches a pattern, or match it against a fixed pattern instead.'
+    constraints:
+      - { metavar: RXC, matches: "^(new|compile|union)$" }
+      # An interpolated regex literal (/...#{x}.../, %r{...#{x}...}), judged as
+      # a whole node: request data spliced into the pattern itself.
+      - { metavar: RXL, matches: "^(/[\\s\\S]*#\\{[\\s\\S]*/|%r[{(\\[<|!][\\s\\S]*#\\{[\\s\\S]*[})\\]>|!])[a-z]*$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Regexp.$RXC($DATA, ...)" }
+        - { pattern: "Regexp.union($A1, $DATA, ...)" }
+        - { pattern: "$RXL" }
+      sanitizers:
+        - { pattern: "Regexp.escape($X)" }
+        - { pattern: "Regexp.quote($X)" }
+  - id: rb.format-string
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: 'User-controlled data is used as a format string'
+    fix: 'Use a constant format string and pass user data only as its arguments.'
+    constraints:
+      - { metavar: FMT, matches: "^(format|sprintf)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$FMT($DATA, ...)" }
+        - { pattern: "Kernel.$FMT($DATA, ...)" }
+        - { pattern: "$DATA % $ARGS" }
+      sanitizers:
+        - { pattern: "$X.to_i" }
+        - { pattern: "$X.to_f" }
+        - { pattern: "Integer($X, ...)" }
+        - { pattern: "Float($X, ...)" }
+  # ---------------------------------------------------------------- Pack B
+  - id: rb.deserialization
+    severity: critical
+    languages: [ruby]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: 'Untrusted data is deserialized by an object-instantiating deserializer (Marshal, Oj object mode, YAML.unsafe_load)'
+    fix: 'Deserialize untrusted input only with data-only formats (JSON.parse, YAML.safe_load, Oj mode: :strict); never Marshal request data.'
+    # KNOWN LIMIT: Oj.load with options but no mode (`Oj.load(x, symbol_keys:
+    # true)`) still runs in :object mode and is missed (a single-argument call
+    # is the sink; an explicit mode: :object is rb.polymorphic-json's).
+    constraints:
+      - { metavar: MSH, matches: "^(load|restore)$" }
+      - { metavar: YM, matches: "^(YAML|Psych)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Marshal.$MSH($DATA, ...)" }
+        - { pattern: "Oj.load($DATA)" }
+        - { pattern: "Oj.object_load($DATA, ...)" }
+        - { pattern: "$YM.unsafe_load($DATA, ...)" }
+  - id: rb.unsafe-yaml-load
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: 'Untrusted data reaches YAML.load / Psych.load, which constructs arbitrary objects before Psych 4 (safe on Psych >= 4 / Ruby 3.1+, where load means safe_load)'
+    fix: 'Use YAML.safe_load (with an explicit permitted_classes list if needed), or pin Psych >= 4.'
+    constraints:
+      - { metavar: YM, matches: "^(YAML|Psych)$" }
+      - { metavar: YL, matches: "^(load|load_file|load_stream)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$YM.$YL($DATA, ...)" }
+  - id: rb.yaml-unsafe-load
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: 'YAML.unsafe_load / Psych.unsafe_load builds arbitrary objects from a non-literal document'
+    fix: 'Use YAML.safe_load (or safe_load_file) with an explicit permitted_classes list.'
+    pattern-either:
+      - { pattern: "$YM.$YUL($X, ...)" }
+    constraints:
+      - { metavar: YM, matches: "^(YAML|Psych)$" }
+      - { metavar: YUL, matches: "^(unsafe_load|unsafe_load_file)$" }
+      - { metavar: X, is-not-literal: true }
+      # Nor a literal-rooted config path: Rails.root.join("config/x.yml"),
+      # File.expand_path("x.yml", __dir__), File.join(__dir__, "x.yml"),
+      # "#{__dir__}/x.yml" (optionally read with File.read).
+      - { metavar: X, matches: '^(?!(File\.(read|binread)\(\s*)?(Rails\.root\.join\((\s*"[^"#]*"\s*,?)+\)|File\.expand_path\(\s*"[^"#]*"\s*,\s*__dir__\s*\)|File\.join\(\s*__dir__(\s*,\s*"[^"#]*")*\s*\)|"#\{__dir__\}[^"#]*")\)?$)' }
+  - id: rb.polymorphic-json
+    severity: high
+    languages: [ruby]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: 'Untrusted JSON is parsed with class hints honoured (JSON.load, create_additions: true, Oj object mode): the document picks the classes to instantiate'
+    fix: 'Parse untrusted JSON with JSON.parse (create_additions off) or Oj mode: :strict / :compat, and map the data onto your own types.'
+    constraints:
+      - { metavar: JL, matches: "^(load|restore)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "JSON.$JL($DATA, ...)" }
+        - { pattern: "JSON.parse($DATA, ..., create_additions: true, ...)" }
+        - { pattern: "JSON.parse!($DATA, ..., create_additions: true, ...)" }
+        - { pattern: "Oj.load($DATA, ..., mode: :object, ...)" }
+  - id: rb.ssrf
+    severity: high
+    languages: [ruby]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: 'User-controlled data selects the host or URL of a server-side HTTP request (SSRF)'
+    fix: 'Request only allowlisted hosts: build the URL from a fixed base and validate any user-chosen host (and its resolved address) against an allowlist.'
+    constraints:
+      - { metavar: NH, matches: "^(get|get_response|get_print|post|post_form|start|new)$" }
+      - { metavar: HV, matches: "^(get|post|put|patch|delete|head|options|request)$" }
+      # A Faraday connection (a cache's or Redis's get is no HTTP request).
+      # KNOWN LIMIT: a Faraday connection named plain conn / connection is
+      # missed (Sidekiq.redis { |conn| ... }, redis_conn and db_connection
+      # handles share those names).
+      - { metavar: FC, matches: '^[@$]{0,2}((\w+_)?faraday(_\w+)?|api(_\w+)?|http_\w+|\w+_client)$|^Faraday\.new\b' }
+      - { metavar: FC, matches: '^(?![@$]{0,2}\w*(redis|cache|db|sql|mongo|memcache|dalli|elastic|kafka|sidekiq|store|s3|ldap|smtp|mail))' }
+      - { metavar: UO, matches: "^(open|read)$" }
+      - { metavar: OU, matches: "^[\"']open-uri[\"']$" }
+      # A request object for a URI's path only (its host is chosen elsewhere).
+      - { metavar: DATA, matches: '^(?![\s\S]*\.(request_uri|path)$)' }
+      # The request's host is fixed: request data only after the first "/" of a
+      # literal https://host/ prefix, or in a connection-relative "/path"
+      # (Faraday keeps its base host), is path or query injection, not SSRF.
+      - { metavar: DATA, matches: "^(?!(URI(\\.parse)?\\(\\s*)?[\"'](https?://[^/\"'#@]+/|/(?![/\\\\])))" }
+      # Nor a configured base interpolated first: "#{API_BASE}/users/#{id}",
+      # "#{ENV["API_URL"]}/...", "#{Rails.configuration.x.api}/...", "#{@base_url}/...".
+      - { metavar: DATA, matches: '^(?!(URI(\.parse)?\(\s*)?"#\{([A-Z][\w:]*|ENV(\[[^\]]+\]|\.fetch\([^)]*\))|Rails\.(configuration|application\.config)[\w.]*|@{0,2}\w*(base_url|base_uri|api_url|endpoint))\}/)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Net::HTTP.$NH($DATA, ...)" }
+        - { pattern: "Net::HTTP::Get.new($DATA, ...)" }
+        - { pattern: "Net::HTTP::Post.new($DATA, ...)" }
+        - { pattern: "Net::HTTP::Put.new($DATA, ...)" }
+        - { pattern: "Net::HTTP::Patch.new($DATA, ...)" }
+        - { pattern: "Net::HTTP::Delete.new($DATA, ...)" }
+        - { pattern: "Net::HTTP::Head.new($DATA, ...)" }
+        - { pattern: "URI.open($DATA, ...)" }
+        - { pattern: "URI.parse($DATA).$UO(...)" }
+        - { pattern: "URI($DATA).$UO(...)" }
+        # Kernel#open fetches URLs once open-uri is loaded.
+        - pattern: "open($DATA, ...)"
+          file-contains: ["require($OU)"]
+        - { pattern: "HTTParty.$HV($DATA, ...)" }
+        - { pattern: "Faraday.$HV($DATA, ...)" }
+        - { pattern: "Faraday.new($DATA, ...)" }
+        - { pattern: "Faraday.new(..., url: $DATA, ...)" }
+        - { pattern: "$FC.$HV($DATA, ...)" }
+        - { pattern: "RestClient.$HV($DATA, ...)" }
+        - { pattern: "RestClient::Request.execute(..., url: $DATA, ...)" }
+        - { pattern: "RestClient::Resource.new($DATA, ...)" }
+        - { pattern: "Excon.$HV($DATA, ...)" }
+        - { pattern: "Excon.new($DATA, ...)" }
+        - { pattern: "HTTP.$HV($DATA, ...)" }
+        - { pattern: "Typhoeus.$HV($DATA, ...)" }
+        - { pattern: "Typhoeus::Request.new($DATA, ...)" }
+  - id: rb.path-traversal
+    severity: high
+    languages: [ruby]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: 'User-controlled data selects a file to read, list, move or delete (path traversal)'
+    fix: 'Resolve the name against a fixed directory and verify the expanded path stays inside it, or reduce it with File.basename; never pass request data to send_file.'
+    constraints:
+      - { metavar: FO, matches: "^(open|new)$" }
+      # A read mode (no "+": r+ writes and is rb.file-write's).
+      - { metavar: RM, matches: "^[\"']r[bt]?(:[\\w-]+(:[\\w-]+)?)?[\"']$" }
+      - { metavar: FR, matches: "^(read|readlines|binread|foreach|readlink|stat|lstat)$" }
+      - { metavar: IR, matches: "^(read|readlines|binread|foreach)$" }
+      - { metavar: FD, matches: "^(delete|unlink|rename|symlink|link|chmod|chown)$" }
+      - { metavar: FU, matches: "^(rm|rm_f|rm_r|rm_rf|rmtree|remove|remove_dir|remove_file|remove_entry|mv|move|cp|copy|cp_r|copy_file|ln|ln_s|chmod|chown)$" }
+      - { metavar: DG, matches: "^(glob|entries|children|each_child|foreach|delete|rmdir|unlink)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "File.$FO($DATA)" }
+        - { pattern: "File.$FO($DATA, $RM, ...)" }
+        - { pattern: "File.$FR($DATA, ...)" }
+        - { pattern: "IO.$IR($DATA, ...)" }
+        - { pattern: "Pathname.new($DATA)" }
+        - { pattern: "Pathname($DATA)" }
+        - { pattern: "File.$FD($DATA, ...)" }
+        - { pattern: "File.$FD($A1, $DATA, ...)" }
+        - { pattern: "FileUtils.$FU($DATA, ...)" }
+        - { pattern: "FileUtils.$FU($A1, $DATA, ...)" }
+        - { pattern: "Dir.$DG($DATA, ...)" }
+        - { pattern: "Dir[$DATA]" }
+        - { pattern: "send_file($DATA, ...)" }
+      sanitizers:
+        - { pattern: "File.basename($X, ...)" }
+        - { pattern: "$X.to_i" }
+        - { pattern: "ActiveStorage::Filename.new($X).sanitized" }
+        # An upload's client name is rb.file-upload-path's; its tempfile is
+        # server-created.
+        - { pattern: "$X.original_filename" }
+        - { pattern: "$X.tempfile" }
+  - id: rb.file-write
+    severity: high
+    languages: [ruby]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: 'User-controlled data selects a file path that is written or created (arbitrary file write)'
+    fix: 'Write only inside a fixed directory under a server-chosen name; reduce any user part with File.basename and verify the expanded path stays inside the directory.'
+    constraints:
+      - { metavar: FW, matches: "^(write|binwrite)$" }
+      - { metavar: FO, matches: "^(open|new)$" }
+      # A write / append / read-write mode string, or File::WRONLY / RDWR /
+      # CREAT / APPEND / TRUNC flags.
+      - { metavar: WM, matches: "^[\"'](w|a|r[bt]?\\+)|File::(WRONLY|RDWR|CREAT|APPEND|TRUNC)\\b" }
+      - { metavar: FT, matches: "^(touch|mkdir|mkdir_p|makedirs|mkpath)$" }
+      - { metavar: WMK, matches: '^["''](w|a|r[bt]?\+)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "File.$FW($DATA, ...)" }
+        - { pattern: "File.$FO($DATA, $WM, ...)" }
+        - { pattern: "File.$FO($DATA, mode: $WMK, ...)" }
+        - { pattern: "IO.$FW($DATA, ...)" }
+        - { pattern: "FileUtils.$FT($DATA, ...)" }
+        - { pattern: "Dir.mkdir($DATA, ...)" }
+      sanitizers:
+        - { pattern: "File.basename($X, ...)" }
+        - { pattern: "$X.to_i" }
+        - { pattern: "ActiveStorage::Filename.new($X).sanitized" }
+        - { pattern: "$X.original_filename" }
+        - { pattern: "$X.tempfile" }
+  - id: rb.file-upload-path
+    severity: high
+    languages: [ruby]
+    cwe: CWE-434
+    owasp: "A04:2021"
+    message: "An uploaded file's client-supplied name selects where it is written"
+    fix: 'Store uploads under a server-generated name (or at least File.basename / ActiveStorage::Filename#sanitized of the client name) inside a fixed directory.'
+    # Own source: the client-supplied name of an upload (ActionDispatch /
+    # Rack::Multipart / CarrierWave); a request param in general is
+    # rb.file-write's.
+    inherit-sources: false
+    constraints:
+      - { metavar: FW, matches: "^(write|binwrite)$" }
+      - { metavar: FO, matches: "^(open|new)$" }
+      - { metavar: WM, matches: "^[\"'](w|a|r[bt]?\\+)|File::(WRONLY|RDWR|CREAT|APPEND|TRUNC)\\b" }
+      - { metavar: MC, matches: "^(mv|move|cp|copy|copy_file|install|ln|ln_s)$" }
+      # Every write / create sink of rb.file-write (which defers an upload's
+      # client name here) plus the destination of a rename or link; a read
+      # mode only reads, so it stays out.
+      - { metavar: WMK, matches: '^["''](w|a|r[bt]?\+)' }
+      - { metavar: FT, matches: "^(touch|mkdir|mkdir_p|makedirs|mkpath)$" }
+      - { metavar: RL, matches: "^(rename|symlink|link)$" }
+    taint:
+      sources:
+        - { pattern: "$F.original_filename" }
+      sinks:
+        - { pattern: "File.$FO($DATA, $WM, ...)" }
+        - { pattern: "File.$FO($DATA, mode: $WMK, ...)" }
+        - { pattern: "File.$FW($DATA, ...)" }
+        - { pattern: "IO.$FW($DATA, ...)" }
+        - { pattern: "FileUtils.$FT($DATA, ...)" }
+        - { pattern: "Dir.mkdir($DATA, ...)" }
+        - { pattern: "FileUtils.$MC($S, $DATA, ...)" }
+        - { pattern: "File.$RL($S, $DATA, ...)" }
+        - { pattern: "IO.copy_stream($S, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "File.basename($X, ...)" }
+        - { pattern: "ActiveStorage::Filename.new($X).sanitized" }
+  - id: rb.zip-slip
+    severity: high
+    languages: [ruby]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Expand the target path and verify it stays under the extraction directory before writing (or call rubyzip's entry.extract with no destination, which checks the name)."
+    # Own sources: the archive objects. Block parameters take their
+    # receiver's taint, so `Zip::File.open(p) do |zip| zip.each do |entry|`
+    # taints entry and entry.name. rubyzip's argument-less extract checks the
+    # entry name itself; an explicit destination is not checked.
+    inherit-sources: false
+    # A containment check (an expanded / real path compared with the
+    # extraction root) anywhere in the function; a plain prefix test such as
+    # entry.name.start_with?("__MACOSX") is none.
+    function-not-contains:
+      - 'File.expand_path(...).start_with?(...)'
+      - 'File.realpath(...).start_with?(...)'
+      - '$X.start_with?(File.expand_path(...))'
+      - '$X.start_with?(File.realpath(...))'
+      - '$X.start_with?($D + $S)'
+    constraints:
+      - { metavar: ZW, matches: "^(write|binwrite)$" }
+      - { metavar: ZD, matches: "^(mkdir|mkdir_p|makedirs|mkpath|mv|cp)$" }
+    taint:
+      sources:
+        - { pattern: "Zip::File" }
+        - { pattern: "Zip::InputStream" }
+        - { pattern: "Gem::Package::TarReader" }
+      sinks:
+        # Entry#extract(dest) and Zip::File#extract(entry, dest).
+        - { pattern: "$E.extract($DATA)" }
+        - { pattern: "$Z.extract($E, $DATA, ...)" }
+        - { pattern: "File.open($DATA, ...)" }
+        - { pattern: "File.new($DATA, ...)" }
+        - { pattern: "File.$ZW($DATA, ...)" }
+        - { pattern: "FileUtils.$ZD($DATA, ...)" }
+      sanitizers:
+        - { pattern: "File.basename($X, ...)" }
+  - id: rb.open-redirect
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: 'User-controlled data selects a redirect target (open redirect)'
+    fix: 'Redirect to route helpers or relative paths; wrap a user-supplied URL in url_from (Rails 7), or check its host against an allowlist.'
+    # Rails >= 7.0 defaults (or raise_on_open_redirects = true) make
+    # redirect_to raise on another host: the project-level veto below. A call
+    # that passes allow_other_host: true opts out of that protection and is
+    # rb.open-redirect-other-host's (never vetoed).
+    # KNOWN LIMIT: load_defaults >= 7.0 with an explicit
+    # raise_on_open_redirects = false is still vetoed.
+    unless-project-contains:
+      - "config.load_defaults $LDV"
+      - "$CFG.raise_on_open_redirects = true"
+    constraints:
+      - { metavar: LDV, matches: "^[\"']?([7-9]|[1-9][0-9])(\\.[0-9]+)?[\"']?$" }
+      # Route helpers build same-host URLs.
+      - { metavar: RH, matches: "_(url|path)$" }
+      # Not a fixed relative path ("/dashboard?tab=#{x}") or a literal
+      # https://host/ prefix, and not a keyword hash (redirect_to action: ...).
+      - { metavar: DATA, matches: "^(?![\"'](https?://[^/\"'#@]+/|/(?![/\\\\]))|[\\w?!]+:(?!:)|:\\w+\\s*=>)" }
+      # Nor an array (a polymorphic route: redirect_to [:admin, user]), nor
+      # this request's own base or path first ("#{request.base_url}/x?#{q}",
+      # request.path + "?page=#{n}").
+      - { metavar: DATA, matches: '^(?!\[|"#\{request\.base_url\}/|request\.path\s*\+)' }
+      # A record found or built from request data routes to this host
+      # (redirect_to @user, [:admin, user], @comment.post).
+      - { metavar: ARC, matches: '^[A-Z]\w*(::[A-Z]\w*)*$' }
+      - { metavar: ARF, matches: '^(find|find_by|find_by!|new|create|create!|find_or_create_by|find_or_initialize_by)$' }
+    taint:
+      sources: []
+      sinks:
+        - pattern: "redirect_to($DATA, ...)"
+          pattern-not: "redirect_to($X, ..., allow_other_host: true, ...)"
+        - pattern: "redirect_back(..., fallback_location: $DATA, ...)"
+          pattern-not: "redirect_back(..., allow_other_host: true, ...)"
+        - pattern: "redirect_back_or_to($DATA, ...)"
+          pattern-not: "redirect_back_or_to($X, ..., allow_other_host: true, ...)"
+        # Sinatra (taint only, spec D7).
+        - { pattern: "redirect($DATA, ...)" }
+      sanitizers:
+        - { pattern: "url_from($X)" }
+        - { pattern: "$X.to_i" }
+        - { pattern: "$RH(...)" }
+        - { pattern: "$R.$RH(...)" }
+        - { pattern: "$ARC.$ARF(...)" }
+        # url_for builds a same-host URL unless it is given a host.
+        - pattern: "url_for(...)"
+          pattern-not: "url_for(..., host: $UH, ...)"
+  - id: rb.open-redirect-other-host
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: 'User-controlled data selects a redirect target, and allow_other_host: true turns off Rails'' open-redirect protection (open redirect)'
+    fix: 'Drop allow_other_host: true; wrap the URL in url_from, or check its host against an allowlist first.'
+    constraints:
+      - { metavar: RH, matches: "_(url|path)$" }
+      - { metavar: DATA, matches: "^(?![\"'](https?://[^/\"'#@]+/|/(?![/\\\\]))|[\\w?!]+:(?!:)|:\\w+\\s*=>)" }
+      # Nor an array (a polymorphic route: redirect_to [:admin, user]), nor
+      # this request's own base or path first ("#{request.base_url}/x?#{q}",
+      # request.path + "?page=#{n}").
+      - { metavar: DATA, matches: '^(?!\[|"#\{request\.base_url\}/|request\.path\s*\+)' }
+      # A record found or built from request data routes to this host
+      # (redirect_to @user, [:admin, user], @comment.post).
+      - { metavar: ARC, matches: '^[A-Z]\w*(::[A-Z]\w*)*$' }
+      - { metavar: ARF, matches: '^(find|find_by|find_by!|new|create|create!|find_or_create_by|find_or_initialize_by)$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "redirect_to($DATA, ..., allow_other_host: true, ...)" }
+        - { pattern: "redirect_back_or_to($DATA, ..., allow_other_host: true, ...)" }
+        - { pattern: "redirect_back(..., fallback_location: $DATA, ..., allow_other_host: true, ...)" }
+        - { pattern: "redirect_back(..., allow_other_host: true, ..., fallback_location: $DATA, ...)" }
+      sanitizers:
+        - { pattern: "url_from($X)" }
+        - { pattern: "$X.to_i" }
+        - { pattern: "$RH(...)" }
+        - { pattern: "$R.$RH(...)" }
+        - { pattern: "$ARC.$ARF(...)" }
+        # url_for builds a same-host URL unless it is given a host.
+        - pattern: "url_for(...)"
+          pattern-not: "url_for(..., host: $UH, ...)"
+  - id: rb.xss
+    severity: high
+    languages: [ruby]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: 'User-controlled data is marked HTML-safe or written as raw HTML (cross-site scripting)'
+    fix: 'Let Rails escape it: drop html_safe / raw on request data, or escape (ERB::Util.html_escape) or sanitize it first; allow only http(s) URLs in link hrefs.'
+    # Controller and helper side; ERB views are Phase 3. `render html:` escapes
+    # a string that is not html_safe, so its tainted form is the html_safe /
+    # raw target.
+    constraints:
+      - { metavar: RH, matches: "_(url|path)$" }
+      - { metavar: VH, matches: '^(view_context|helpers|ActionController::Base\.helpers|ApplicationController\.helpers)$' }
+      # An href built from a hash (url_for options) stays on this host.
+      - { metavar: DATA, matches: '^(?!\{|[\w?!]+:(?!:)|:\w+\s*=>)(?![\s\S]*\.(permit|merge|slice)\([^()]*\)$)' }
+      # content_tag / tag.x escape their content: content_tag(...).html_safe is
+      # no sink (an html_safe ARGUMENT inside it is its own sink).
+      - { metavar: DATA, matches: '^(?!(content_tag|tag\.\w+)\()' }
+      # A record found or built from request data (link_to "u", @user) is a
+      # route, not a URL (its attributes as html_safe HTML are missed).
+      - { metavar: ARC, matches: '^[A-Z]\w*(::[A-Z]\w*)*$' }
+      - { metavar: ARF, matches: '^(find|find_by|find_by!|new|create|create!|find_or_create_by|find_or_initialize_by)$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$DATA.html_safe" }
+        - { pattern: "raw($DATA)" }
+        - { pattern: "$VH.raw($DATA)" }
+        # Rails < 5.1: render text: answers text/html, unescaped.
+        - { pattern: "render(..., text: $DATA, ...)" }
+        - { pattern: "$B.safe_concat($DATA)" }
+        - { pattern: "ActiveSupport::SafeBuffer.new($DATA)" }
+        # A request-chosen href runs javascript: URLs (the link text is escaped).
+        - { pattern: "link_to($L, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "ERB::Util.html_escape($X)" }
+        - { pattern: "ERB::Util.h($X)" }
+        - { pattern: "h($X)" }
+        - { pattern: "html_escape($X)" }
+        - { pattern: "CGI.escapeHTML($X)" }
+        - { pattern: "Rack::Utils.escape_html($X)" }
+        - { pattern: "sanitize($X, ...)" }
+        - { pattern: "strip_tags($X)" }
+        - { pattern: "json_escape($X)" }
+        - { pattern: "escape_javascript($X)" }
+        - { pattern: "$X.to_i" }
+        - { pattern: "$RH(...)" }
+        - { pattern: "$R.$RH(...)" }
+        - { pattern: "$ARC.$ARF(...)" }
+        # url_for builds a same-host URL unless it is given a host.
+        - pattern: "url_for(...)"
+          pattern-not: "url_for(..., host: $UH, ...)"
+  - id: rb.header-injection
+    severity: low
+    languages: [ruby]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: 'User-controlled data is written into an HTTP response header (header injection; Rack >= 2 rejects CR/LF in header values)'
+    fix: 'Write only fixed or validated values to headers; URL-encode user data (ERB::Util.url_encode) and strip CR/LF.'
+    constraints:
+      # The CORS origin header is rb.cors-reflection's.
+      - { metavar: HK, matches: "^(?![\"'][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin[\"']$)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "response.headers[$HK] = $DATA", function-not-contains: ["response = $RV"] }
+        - { pattern: "response.header[$HK] = $DATA", function-not-contains: ["response = $RV"] }
+        # A local hash named headers (an outbound request's) is not the response.
+        - { pattern: "headers[$HK] = $DATA", function-not-contains: ["headers = $RV"] }
+        - { pattern: "response.set_header($HK, $DATA)", function-not-contains: ["response = $RV"] }
+        # Sinatra.
+        - { pattern: "response[$HK] = $DATA", function-not-contains: ["response = $RV"] }
+        - { pattern: "headers($HK => $DATA, ...)" }
+      sanitizers:
+        - { pattern: "$X.to_i" }
+        - { pattern: "ERB::Util.url_encode($X)" }
+        - { pattern: "CGI.escape($X)" }
+        - { pattern: "URI.encode_www_form_component($X)" }
+  - id: rb.host-header-injection
+    severity: high
+    languages: [ruby]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: "The request's Host header sets the host of generated URLs (host header poisoning, e.g. password-reset links)"
+    fix: 'Set default_url_options / url_for host from configuration (config.action_mailer.default_url_options), never from the request; restrict config.hosts.'
+    # KNOWN LIMIT: `def default_url_options; { host: request.host }; end`
+    # returns the hash (no assignment or call to match) and is missed.
+    inherit-sources: false
+    constraints:
+      - { metavar: HHK, matches: "^(:host|[\"']host[\"'])$" }
+      - { metavar: HHU, matches: "_url$" }
+    taint:
+      sources:
+        - { pattern: "request.host" }
+        - { pattern: "request.host_with_port" }
+        - { pattern: "request.base_url" }
+        - { pattern: "request.x_forwarded_host" }
+        - { pattern: "request.raw_host_with_port" }
+        - { pattern: "request.authority" }
+        # Source metavariables take no constraints: header names are literal
+        # (request.headers is case-insensitive: the common spellings).
+        - { pattern: 'request.headers["Host"]' }
+        - { pattern: "request.headers['Host']" }
+        - { pattern: 'request.headers["host"]' }
+        - { pattern: "request.headers['host']" }
+        - { pattern: 'request.headers["HTTP_HOST"]' }
+        - { pattern: "request.headers['HTTP_HOST']" }
+        - { pattern: 'request.headers["X-Forwarded-Host"]' }
+        - { pattern: "request.headers['X-Forwarded-Host']" }
+        - { pattern: 'request.headers["x-forwarded-host"]' }
+        - { pattern: "request.headers['x-forwarded-host']" }
+        - { pattern: 'request.headers["X-FORWARDED-HOST"]' }
+        - { pattern: "request.headers['X-FORWARDED-HOST']" }
+        - { pattern: 'request.headers["HTTP_X_FORWARDED_HOST"]' }
+        - { pattern: "request.headers['HTTP_X_FORWARDED_HOST']" }
+        - { pattern: 'request.env["HTTP_HOST"]' }
+        - { pattern: "request.env['HTTP_HOST']" }
+        - { pattern: 'request.env["HTTP_X_FORWARDED_HOST"]' }
+        - { pattern: "request.env['HTTP_X_FORWARDED_HOST']" }
+      sinks:
+        - { pattern: "default_url_options[$HHK] = $DATA" }
+        - { pattern: "$O.default_url_options[$HHK] = $DATA" }
+        # A hash literal's trailing `...` needs at least one more pair: both forms.
+        - { pattern: "$O.default_url_options = {host: $DATA}" }
+        - { pattern: "$O.default_url_options = {host: $DATA, ...}" }
+        - { pattern: "url_for(..., host: $DATA, ...)" }
+        - { pattern: "$O.url_for(..., host: $DATA, ...)" }
+        - { pattern: "$HHU(..., host: $DATA, ...)" }
+  - id: rb.cors-reflection
+    severity: high
+    languages: [ruby]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)"
+    fix: 'Compare the Origin against an allowlist and emit only allowlisted values (or configure rack-cors with explicit origins).'
+    # The shared request sources apply too (headers[ACAO] = params[:origin]);
+    # rb.header-injection leaves this header to this rule, so it reports once.
+    constraints:
+      - { metavar: ACN, matches: "^[\"'][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin[\"']$" }
+    taint:
+      sources:
+        - { pattern: "request.origin" }
+        # Source metavariables take no constraints: header names are literal
+        # (request.headers is case-insensitive: the common spellings).
+        - { pattern: 'request.headers["Origin"]' }
+        - { pattern: "request.headers['Origin']" }
+        - { pattern: 'request.headers["origin"]' }
+        - { pattern: "request.headers['origin']" }
+        - { pattern: 'request.headers["ORIGIN"]' }
+        - { pattern: "request.headers['ORIGIN']" }
+        - { pattern: 'request.headers["HTTP_ORIGIN"]' }
+        - { pattern: "request.headers['HTTP_ORIGIN']" }
+        - { pattern: 'request.env["HTTP_ORIGIN"]' }
+        - { pattern: "request.env['HTTP_ORIGIN']" }
+      sinks:
+        - { pattern: "response.headers[$ACN] = $DATA", function-not-contains: ["response = $RV"] }
+        # A local hash named headers (an outbound request's) is not the response.
+        - { pattern: "headers[$ACN] = $DATA", function-not-contains: ["headers = $RV"] }
+        - { pattern: "response.set_header($ACN, $DATA)", function-not-contains: ["response = $RV"] }
+        # Sinatra.
+        - { pattern: "response[$ACN] = $DATA", function-not-contains: ["response = $RV"] }
+        - { pattern: "headers($ACN => $DATA, ...)" }
+  - id: rb.sensitive-log
+    severity: low
+    languages: [ruby]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, API key, card number) is written to a log (privacy violation)"
+    fix: 'Never log passwords, tokens or secrets; log only non-sensitive identifiers (Rails filter_parameters does not cover hand-written log lines).'
+    inherit-sources: false
+    constraints:
+      - { metavar: LV, matches: "^(debug|info|warn|error|fatal|unknown)$" }
+      - { metavar: LG, matches: "^[@$]{0,2}(logger|log|LOGGER|LOG|\\w+_logger)$" }
+      - { metavar: PT, matches: "^(puts|p|print|pp|warn)$" }
+      - { metavar: STD, matches: '^(\$stdout|\$stderr|STDOUT|STDERR)$' }
+      - { metavar: SW, matches: "^(puts|print|write)$" }
+    taint:
+      sources:
+        # A secret-named key (symbol or string) of any hash, params included.
+        - { pattern: "$H[:password]" }
+        - { pattern: '$H["password"]' }
+        - { pattern: "$H.fetch(:password, ...)" }
+        - { pattern: "$H[:passwd]" }
+        - { pattern: '$H["passwd"]' }
+        - { pattern: "$H.fetch(:passwd, ...)" }
+        - { pattern: "$H[:pwd]" }
+        - { pattern: '$H["pwd"]' }
+        - { pattern: "$H.fetch(:pwd, ...)" }
+        - { pattern: "$H[:password_confirmation]" }
+        - { pattern: '$H["password_confirmation"]' }
+        - { pattern: "$H.fetch(:password_confirmation, ...)" }
+        - { pattern: "$H[:current_password]" }
+        - { pattern: '$H["current_password"]' }
+        - { pattern: "$H.fetch(:current_password, ...)" }
+        - { pattern: "$H[:new_password]" }
+        - { pattern: '$H["new_password"]' }
+        - { pattern: "$H.fetch(:new_password, ...)" }
+        - { pattern: "$H[:secret]" }
+        - { pattern: '$H["secret"]' }
+        - { pattern: "$H.fetch(:secret, ...)" }
+        - { pattern: "$H[:client_secret]" }
+        - { pattern: '$H["client_secret"]' }
+        - { pattern: "$H.fetch(:client_secret, ...)" }
+        - { pattern: "$H[:token]" }
+        - { pattern: '$H["token"]' }
+        - { pattern: "$H.fetch(:token, ...)" }
+        - { pattern: "$H[:auth_token]" }
+        - { pattern: '$H["auth_token"]' }
+        - { pattern: "$H.fetch(:auth_token, ...)" }
+        - { pattern: "$H[:access_token]" }
+        - { pattern: '$H["access_token"]' }
+        - { pattern: "$H.fetch(:access_token, ...)" }
+        - { pattern: "$H[:refresh_token]" }
+        - { pattern: '$H["refresh_token"]' }
+        - { pattern: "$H.fetch(:refresh_token, ...)" }
+        - { pattern: "$H[:api_key]" }
+        - { pattern: '$H["api_key"]' }
+        - { pattern: "$H.fetch(:api_key, ...)" }
+        - { pattern: "$H[:api_secret]" }
+        - { pattern: '$H["api_secret"]' }
+        - { pattern: "$H.fetch(:api_secret, ...)" }
+        - { pattern: "$H[:private_key]" }
+        - { pattern: '$H["private_key"]' }
+        - { pattern: "$H.fetch(:private_key, ...)" }
+        - { pattern: "$H[:credit_card]" }
+        - { pattern: '$H["credit_card"]' }
+        - { pattern: "$H.fetch(:credit_card, ...)" }
+        - { pattern: "$H[:card_number]" }
+        - { pattern: '$H["card_number"]' }
+        - { pattern: "$H.fetch(:card_number, ...)" }
+        - { pattern: "$H[:cvv]" }
+        - { pattern: '$H["cvv"]' }
+        - { pattern: "$H.fetch(:cvv, ...)" }
+        - { pattern: "$H[:ssn]" }
+        - { pattern: '$H["ssn"]' }
+        - { pattern: "$H.fetch(:ssn, ...)" }
+        - { pattern: "$H[:otp_secret]" }
+        - { pattern: '$H["otp_secret"]' }
+        - { pattern: "$H.fetch(:otp_secret, ...)" }
+        - { pattern: "$H[:pin]" }
+        - { pattern: '$H["pin"]' }
+        - { pattern: "$H.fetch(:pin, ...)" }
+        - { pattern: "$H[:passphrase]" }
+        - { pattern: '$H["passphrase"]' }
+        - { pattern: "$H.fetch(:passphrase, ...)" }
+        - { pattern: "$H[:secret_key]" }
+        - { pattern: '$H["secret_key"]' }
+        - { pattern: "$H.fetch(:secret_key, ...)" }
+        # KNOWN LIMIT: other spellings (db_password, single-quoted keys) and
+        # ENV["API_KEY"] are not sources.
+        # Secret-named model attributes.
+        - { pattern: "$O.password" }
+        - { pattern: "$O.password_confirmation" }
+        - { pattern: "$O.encrypted_password" }
+        - { pattern: "$O.api_key" }
+        - { pattern: "$O.api_secret" }
+        - { pattern: "$O.secret_key" }
+        - { pattern: "$O.auth_token" }
+        - { pattern: "$O.access_token" }
+        - { pattern: "$O.refresh_token" }
+        - { pattern: "$O.otp_secret" }
+        - { pattern: "$O.credit_card_number" }
+        - { pattern: "$O.card_number" }
+        - { pattern: "$O.cvv" }
+        - { pattern: "$O.ssn" }
+      sinks:
+        - { pattern: "Rails.logger.$LV($DATA, ...)" }
+        - { pattern: "$LG.$LV($DATA, ...)" }
+        - { pattern: "$PT($DATA, ...)" }
+        - { pattern: "$STD.$SW($DATA, ...)" }
+  # ---- Pack C: mass assignment, CSRF, crypto and secrets (spec §5.4) ----
+  - id: rb.mass-assignment
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: 'Request data is mass-assigned to a model (permit! / to_unsafe_h, or a raw params hash under attr_accessible): privilege fields can be set by the client'
+    fix: 'Permit an explicit allow-list of attributes (params.require(:m).permit(:name, :email)) and pass only that to the model.'
+    pattern-either:
+      # permit! marks every key permitted, wherever its result goes.
+      - { pattern: "$P.permit!" }
+      # to_unsafe_h / to_unsafe_hash drop the filtering: a finding only when the
+      # unfiltered hash is written to a model.
+      - { pattern: "$M.$MW($P.$UH, ...)" }
+      - { pattern: "$M.$MW($A, $P.$UH, ...)" }
+      - { pattern: "$MW($P.$UH, ...)" }
+      # attr_accessible era (Rails 3, or the protected_attributes gem on Rails 4):
+      # a raw params hash reaches the model, and attr_accessible exposes a
+      # privilege attribute. Only in a project that uses attr_accessible or the
+      # gem: plain Rails 4+ raises ForbiddenAttributesError on an unpermitted hash.
+      - { pattern: "$M.$AN($AP)", if-project-contains: &attrEra ["attr_accessible(...)", "gem($PAG, ...)"] }
+      - { pattern: "$O.attributes = $AP", if-project-contains: *attrEra }
+      # One clause per position: a leading `...` binds only the first split.
+      - { pattern: "attr_accessible($AS, ...)", if-project-contains: *attrEra }
+      - { pattern: "attr_accessible($A1, $AS, ...)", if-project-contains: *attrEra }
+      - { pattern: "attr_accessible($A1, $A2, $AS, ...)", if-project-contains: *attrEra }
+      - { pattern: "attr_accessible($A1, $A2, $A3, $AS, ...)", if-project-contains: *attrEra }
+      - { pattern: "attr_accessible($A1, $A2, $A3, $A4, $AS, ...)", if-project-contains: *attrEra }
+      - { pattern: "attr_accessible($A1, $A2, $A3, $A4, $A5, $AS, ...)", if-project-contains: *attrEra }
+      - { pattern: "attr_accessible($A1, $A2, $A3, $A4, $A5, $A6, $AS, ...)", if-project-contains: *attrEra }
+      - { pattern: "attr_accessible($A1, $A2, $A3, $A4, $A5, $A6, $A7, $AS, ...)", if-project-contains: *attrEra }
+    constraints:
+      - { metavar: MW, matches: "^(new|create|create!|update|update!|update_attributes|update_attributes!|assign_attributes|attributes=|build|insert|insert!|upsert|find_or_create_by|find_or_create_by!|first_or_create|first_or_create!|first_or_initialize|find_or_initialize_by)$" }
+      - { metavar: UH, matches: "^(to_unsafe_h|to_unsafe_hash)$" }
+      - { metavar: AN, matches: "^(new|create|create!|update|update!|update_attributes|update_attributes!|assign_attributes|build)$" }
+      # A raw request hash: params[:user], params[:user][:profile].
+      - { metavar: AP, matches: "^params(\\[[^\\]]+\\])+$" }
+      - { metavar: AS, matches: "^:(admin|is_admin|role|roles|role_id|role_ids|superuser|is_superuser|permissions|access_level|privileges|is_staff)$" }
+      - { metavar: PAG, matches: "^[\"']protected_attributes(_continued)?[\"']$" }
+  - id: rb.role-from-request
+    severity: high
+    languages: [ruby]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (admin / role / permissions) is permitted in strong parameters or set from request data"
+    fix: "Leave privilege attributes out of permit(...) and set them server-side from the authenticated principal and policy, never from the request."
+    constraints:
+      # Symbol slot (`$S` + constraint; `:$X` is a dead pattern).
+      - { metavar: S, matches: "^:(admin|is_admin|role|roles|role_id|superuser|is_superuser|permissions|access_level|privileges|is_staff)$" }
+      - { metavar: RF, matches: "^(admin|is_admin|role|roles|role_id|superuser|is_superuser|permissions|access_level|privileges|is_staff)$" }
+      - { metavar: UPD, matches: "^(new|create|create!|update|update!|update_attributes|update_attributes!|assign_attributes|update_columns|insert|upsert|build)$" }
+      - { metavar: UA, matches: "^(update_attribute|update_column|write_attribute)$" }
+    taint:
+      sources: []
+      sinks:
+        # Whole-match sink: a privilege key in the allow-list of a permit call on
+        # request params (`params.require(:user).permit(..., :admin, ...)`); a
+        # permit on anything else (a Pundit scope) holds no request data. One
+        # clause per position: a leading `...` binds only the first split.
+        - { pattern: "$P.permit($S, ...)" }
+        - { pattern: "$P.permit($A1, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $A3, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $A3, $A4, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $A3, $A4, $A5, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $A3, $A4, $A5, $A6, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $A3, $A4, $A5, $A6, $A7, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $A3, $A4, $A5, $A6, $A7, $A8, $S, ...)" }
+        - { pattern: "$P.permit($A1, $A2, $A3, $A4, $A5, $A6, $A7, $A8, $A9, $S, ...)" }
+        # Array-valued privilege keys (`permit(:name, role_ids: [])`): a literal
+        # key anchors the position.
+        - { pattern: "$P.permit(..., admin: $PV, ...)" }
+        - { pattern: "$P.permit(..., is_admin: $PV, ...)" }
+        - { pattern: "$P.permit(..., role: $PV, ...)" }
+        - { pattern: "$P.permit(..., roles: $PV, ...)" }
+        - { pattern: "$P.permit(..., role_id: $PV, ...)" }
+        - { pattern: "$P.permit(..., role_ids: $PV, ...)" }
+        - { pattern: "$P.permit(..., permissions: $PV, ...)" }
+        - { pattern: "$P.permit(..., permission_ids: $PV, ...)" }
+        - { pattern: "$P.permit(..., superuser: $PV, ...)" }
+        - { pattern: "$P.permit(..., access_level: $PV, ...)" }
+        # Direct writes of a privilege attribute.
+        - { pattern: "$O.$RF = $DATA" }
+        - { pattern: "$O[$S] = $DATA" }
+        - { pattern: "$O.$UA($S, $DATA)" }
+        # A privilege keyword in a model write (pair patterns match a keyword
+        # argument or a hash entry; the write call is an ancestor).
+        - { pattern: "admin: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+        - { pattern: "is_admin: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+        - { pattern: "role: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+        - { pattern: "roles: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+        - { pattern: "role_id: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+        - { pattern: "superuser: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+        - { pattern: "permissions: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+        - { pattern: "access_level: $DATA", pattern-inside: ["$M.$UPD(...)", "$UPD(...)"] }
+  - id: rb.csrf-disabled
+    severity: high
+    languages: [ruby]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "CSRF protection is disabled (verify_authenticity_token skipped, forgery protection off, or a null_session strategy in a browser controller)"
+    fix: "Keep protect_from_forgery with: :exception on cookie-authenticated controllers; skip it only for token-authenticated API controllers (ActionController::API)."
+    # Every generated Rails app turns forgery protection off in the test
+    # environment (config/environments/test.rb): not a deployed setting.
+    file-matches: '^(?!(.*/)?config/environments/test\.rb$)'
+    pattern-either:
+      - { pattern: "$SB($VT, ...)" }
+      # A bare `skip_forgery_protection` is an identifier (no call node); that
+      # pattern also matches the method name of the call form, which the call
+      # clause reports instead (one finding).
+      - { pattern: "skip_forgery_protection", pattern-not-inside: ["skip_forgery_protection(...)"] }
+      - { pattern: "skip_forgery_protection(...)" }
+      # Heuristic (reported at the rule's severity): an except: list leaves those
+      # actions unprotected, legitimate only when they authenticate otherwise
+      # (a signed webhook).
+      - { pattern: "protect_from_forgery(..., except: $EX, ...)" }
+      # Heuristic: null_session suits a token API, so a controller nested in
+      # `module Api` / `module API` is left out. KNOWN LIMIT: a class name cannot
+      # hold a metavariable, so the compact `class Api::V1::X < Base` form is
+      # not recognised as an API controller and still reports.
+      - pattern: "protect_from_forgery(..., with: $W, ...)"
+        pattern-not-inside: ["module Api\n  ...\nend", "module API\n  ...\nend"]
+      - { pattern: "$C.allow_forgery_protection = false" }
+      - { pattern: "$C.default_protect_from_forgery = false" }
+    constraints:
+      - { metavar: SB, matches: "^(skip_before_action|skip_before_filter|skip_action_callback)$" }
+      - { metavar: VT, matches: "^:verify_authenticity_token$" }
+      - { metavar: W, matches: "^:null_session$" }
+  - id: rb.weak-hash-md5
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: MD5 is cryptographically broken; use SHA-256 or stronger (and bcrypt / argon2 for passwords)
+    fix: 'Use Digest::SHA256 (or OpenSSL::Digest.new("SHA256")); hash passwords with has_secure_password / BCrypt.'
+    pattern-either:
+      - { pattern: "$DM.$DF(...)" }
+      - { pattern: "$OD.$ODF($ALG, ...)" }
+    constraints:
+      - { metavar: DM, matches: "^(::)?(OpenSSL::)?Digest::MD5$" }
+      - { metavar: DF, matches: "^(hexdigest|digest|base64digest|new|file)$" }
+      - { metavar: OD, matches: "^(::)?OpenSSL::Digest$" }
+      - { metavar: ODF, matches: "^(new|digest|hexdigest|base64digest)$" }
+      - { metavar: ALG, matches: '^["''](md5|MD5)["'']$' }
+  - id: rb.weak-hash-sha1
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: SHA-1 is cryptographically broken; use SHA-256 or stronger
+    fix: 'Use Digest::SHA256 (or OpenSSL::Digest.new("SHA256")).'
+    pattern-either:
+      - { pattern: "$DS.$DF(...)" }
+      - { pattern: "$OD.$ODF($ALG, ...)" }
+    constraints:
+      - { metavar: DS, matches: "^(::)?(OpenSSL::)?Digest::SHA1$" }
+      - { metavar: DF, matches: "^(hexdigest|digest|base64digest|new|file)$" }
+      - { metavar: OD, matches: "^(::)?OpenSSL::Digest$" }
+      - { metavar: ODF, matches: "^(new|digest|hexdigest|base64digest)$" }
+      - { metavar: ALG, matches: '^["''](sha1|SHA1)["'']$' }
+  - id: rb.weak-cipher
+    severity: high
+    languages: [ruby]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher / mode (DES, 3DES, RC2, RC4, Blowfish, CAST, IDEA, ECB)"
+    fix: 'Use OpenSSL::Cipher.new("aes-256-gcm") with a random IV, or ActiveSupport::MessageEncryptor / Rails encrypted attributes.'
+    pattern-either:
+      - { pattern: "$CN.new($ALG)" }
+      - { pattern: "$WC.new(...)" }
+      - { pattern: "$AC.new($BITS, $MODE)" }
+      - { pattern: "$AC.new($MODE)" }
+    constraints:
+      - { metavar: CN, matches: "^(::)?OpenSSL::Cipher(::Cipher)?$" }
+      - { metavar: ALG, matches: '^["''](?:(?:des|DES|rc2|RC2|rc4|RC4|bf|BF|blowfish|BLOWFISH|cast5?|CAST5?|idea|IDEA|seed|SEED)3?(?:[-_][^"'']*)?|[^"'']*-(?:ecb|ECB))["'']$' }
+      - { metavar: WC, matches: "^(::)?OpenSSL::Cipher::(DES|RC2|RC4|BF|CAST5|IDEA)$" }
+      - { metavar: AC, matches: "^(::)?OpenSSL::Cipher::(AES|AES128|AES192|AES256|Camellia)$" }
+      - { metavar: MODE, matches: '^(:ECB|:ecb|["''](ECB|ecb)["''])$' }
+  - id: rb.static-iv
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector / nonce is a constant literal"
+    fix: "Generate a fresh IV per message (cipher.random_iv) and send it alongside the ciphertext."
+    pattern-either:
+      - { pattern: "$C.iv = $V" }
+      - { pattern: "$K = $V" }
+    constraints:
+      - { metavar: K, matches: "^[@$]{0,2}(\\w+_)?(iv|IV|nonce|NONCE)$" }
+      # A string literal (or a repeated one, "\x00" * 16) with no interpolation.
+      - { metavar: V, matches: '^["''](?![^"'']*#\{)' }
+  - id: rb.hardcoded-crypto-key
+    severity: high
+    languages: [ruby]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key material (cipher key, secret_key_base, JWT / HMAC / MessageEncryptor secret) is hard-coded in source"
+    fix: "Load keys from Rails credentials, the environment (ENV.fetch) or a secret manager; rotate the exposed value."
+    pattern-either:
+      - { pattern: "$C.key = $V" }
+      - { pattern: "$X.secret_key_base = $V" }
+      - { pattern: "$X.secret_token = $V" }
+      - { pattern: "$K = $KV" }
+      # A hard-coded fallback behind an environment / credentials lookup:
+      # `ENV["K"] || "lit"`, `ENV.fetch("K", "lit")`, `ENV.fetch("K") { "lit" }`.
+      - { pattern: "$C.key = $E || $V" }
+      - { pattern: "$C.key = ENV.fetch($N, $V)" }
+      - { pattern: "$C.key = ENV.fetch($N) { $V }" }
+      - { pattern: "$X.secret_key_base = $E || $V" }
+      - { pattern: "$X.secret_key_base = ENV.fetch($N, $V)" }
+      - { pattern: "$X.secret_key_base = ENV.fetch($N) { $V }" }
+      - { pattern: "$X.secret_token = $E || $V" }
+      - { pattern: "$X.secret_token = ENV.fetch($N, $V)" }
+      - { pattern: "$X.secret_token = ENV.fetch($N) { $V }" }
+      - { pattern: "$K = $E || $KV" }
+      - { pattern: "$K = ENV.fetch($N, $KV)" }
+      - { pattern: "$K = ENV.fetch($N) { $KV }" }
+      - { pattern: "JWT.encode($P, $V, ...)" }
+      - { pattern: "JWT.decode($T, $V, ...)" }
+      - { pattern: "OpenSSL::HMAC.$HF($HA, $V, ...)" }
+      - { pattern: "OpenSSL::HMAC.new($V, ...)" }
+      - { pattern: "ActiveSupport::MessageEncryptor.new($V, ...)" }
+      - { pattern: "ActiveSupport::MessageVerifier.new($V, ...)" }
+    constraints:
+      # `.key =` only on a cipher-like receiver (a settings row's `key` column is no key).
+      - { metavar: C, matches: "([Cc]ipher|CIPHER|[Cc]rypt|CRYPT|aes|AES)\\w*$" }
+      # An allow-list of crypto key names: KEY, SECRET_KEY, ENCRYPTION_KEY,
+      # SIGNING_KEY, ... (prefixed forms such as APP_ENCRYPTION_KEY too), and the
+      # lowercase local / ivar forms. PRIMARY_KEY, SORT_KEY, ROUTING_KEY, S3_KEY
+      # and API keys (rb.hardcoded-credential's) are not crypto keys.
+      - { metavar: K, matches: "^[@$]{0,2}(([A-Z0-9]+_)*(ENCRYPTION|SIGNING|PRIVATE|HMAC|AES|CIPHER|MASTER|JWT|CRYPTO?|SECRET)_KEY|KEY|(\\w+_)?(encryption|signing|secret|private|hmac|aes|cipher|master|jwt|crypto?)_key)$" }
+      - { metavar: HF, matches: "^(hexdigest|digest|base64digest)$" }
+      # The environment / credentials side of a fallback.
+      - { metavar: E, matches: "^(ENV|Rails\\.application\\.(credentials|secrets)|Rails\\.configuration)\\b" }
+      # A non-empty string literal that is not a placeholder (iac.secret-in-config
+      # shape: an ERB / ${...} / {{...}} reference, changeme, your_..., example,
+      # xxx) and holds no interpolation.
+      - { metavar: V, matches: '^["''](?!["''])(?!(<%|<[^"'']*>["'']$|\$\{|\{\{|%\{|ENC\(|vault:|[Cc]hange_?[Mm]e["'']|CHANGE_?ME["'']|[Yy]our[_-]|YOUR[_-]|[Ee]xample|EXAMPLE|[_*xX#.-]{3,}["'']))(?![^"'']*#\{)' }
+      # A KEY-named constant's value: V's shape, and key-like — not dotted
+      # lowercase words (an i18n / routing key), a relative path, word:word (a
+      # lock / cache key) or a single word (a column name).
+      - { metavar: KV, matches: '^["''](?!["''])(?!(<%|<[^"'']*>["'']$|\$\{|\{\{|%\{|ENC\(|vault:|[Cc]hange_?[Mm]e["'']|CHANGE_?ME["'']|[Yy]our[_-]|YOUR[_-]|[Ee]xample|EXAMPLE|[_*xX#.-]{3,}["'']))(?![^"'']*#\{)(?![a-z_]+(\.[a-z_]+)+["'']$)(?![a-z0-9_.-]+(/[a-z0-9_.-]+)+["'']$)(?![a-z_]+(:[a-z_]+)+["'']$)(?![A-Za-z_]+["'']$)' }
+  - id: rb.hardcoded-credential
+    severity: high
+    languages: [ruby]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from Rails credentials, the environment (ENV.fetch) or a secret manager; rotate the exposed value."
+    pattern-either:
+      - { pattern: "$CF(..., password: $V, ...)" }
+      - { pattern: "$CF(..., :password => $V, ...)" }
+      - { pattern: "$DBC.$DBM(..., password: $V, ...)" }
+      - { pattern: "$DBC.$DBM(..., :password => $V, ...)" }
+      # Net::SMTP.start(address, port, helo, user, secret, authtype).
+      - { pattern: "Net::SMTP.start($H, $PORT, $HELO, $USER, $V, ...)" }
+      # A password entry in an SMTP settings hash.
+      - { pattern: "password: $V", pattern-inside: ["$X.smtp_settings = $SS", "$X.smtp_settings.merge!($SS)"] }
+      - { pattern: ":password => $V", pattern-inside: ["$X.smtp_settings = $SS", "$X.smtp_settings.merge!($SS)"] }
+      - { pattern: "$K = $V" }
+      - { pattern: "$O.$K = $V" }
+      # A hard-coded fallback behind an environment / credentials lookup.
+      - { pattern: "$K = $E || $V" }
+      - { pattern: "$K = ENV.fetch($N, $V)" }
+      - { pattern: "$K = ENV.fetch($N) { $V }" }
+      - { pattern: "$O.$K = $E || $V" }
+      - { pattern: "$O.$K = ENV.fetch($N, $V)" }
+      - { pattern: "$O.$K = ENV.fetch($N) { $V }" }
+    constraints:
+      - { metavar: E, matches: "^(ENV|Rails\\.application\\.(credentials|secrets)|Rails\\.configuration)\\b" }
+      - { metavar: CF, matches: "^(http_basic_authenticate_with|establish_connection|delivery_method)$" }
+      - { metavar: DBC, matches: "^(::)?(ActiveRecord::Base|PG|PG::Connection|Mysql2::Client|Sequel|Redis|Net::SMTP|Net::FTP|Net::SSH|Net::LDAP|Mongo::Client)$" }
+      - { metavar: DBM, matches: "^(new|connect|open|start|establish_connection)$" }
+      # A password / secret / token / salt / API-key name, not a field / param /
+      # label / header / regex name, and not a crypto KEY, secret_key_base or
+      # secret_token (rb.hardcoded-crypto-key's).
+      - { metavar: K, matches: "^[@$]{0,2}(?!(secret_token|SECRET_TOKEN)$)(?!\\w*(_(field|param|label|header|regex|regexp|pattern|format|length|path|url|name|column|attribute|message|prompt|hint|placeholder)|_(FIELD|PARAM|LABEL|HEADER|REGEX|REGEXP|PATTERN|FORMAT|LENGTH|PATH|URL|NAME|COLUMN|ATTRIBUTE|MESSAGE))$)(?!\\w*(?<!api_?|API_?)(key|KEY)(_base|_BASE)?$)\\w*(password|passwd|pwd|secret|token|salt|api_?key|apikey|PASSWORD|PASSWD|PWD|SECRET|TOKEN|SALT|API_?KEY|APIKEY)\\w*$" }
+      # iac.secret-in-config's value shape: 8+ printable characters with no
+      # space or quote, at least one digit or symbol, no interpolation, not a
+      # placeholder / reference / path / masked value, and not an identifier-like
+      # word naming a secret (`"reset_password_token"`).
+      - { metavar: V, matches: '^["''](?=[\x21\x23-\x26\x28-\x7e]{8,}["'']$)(?=[^"'']*[^A-Za-z"''])(?![^"'']*#\{)(?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|true|false|null|none|/.*)["'']$)(?![A-Za-z]+([_-][A-Za-z]+){0,3}["'']$)' }
+  - id: rb.insecure-random
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator (rand / Random / Array#sample / shuffle) produces a security-sensitive value (token, password, secret, OTP, session id)"
+    fix: "Use SecureRandom (hex, urlsafe_base64, random_number, alphanumeric) for security-sensitive values."
+    # The security context: the value is assigned to a token / password /
+    # secret-named target (`token = (1..8).map { rand(9) }.join` included), or
+    # computed in a method so named. A target that names a time, a count or a
+    # delay (`token_expires_at`, `password_reset_delay`, `otp_ttl`) is not a secret.
+    pattern-inside:
+      - "$RK = $RV"
+      - "$RO.$RK = $RV"
+      - "def $RF\n  ...\nend"
+      - "def $RF(...)\n  ...\nend"
+      - "def self.$RF\n  ...\nend"
+      - "def self.$RF(...)\n  ...\nend"
+    pattern-either:
+      - { pattern: "rand(...)" }
+      - { pattern: "Kernel.rand(...)" }
+      - { pattern: "Random.rand(...)" }
+      - { pattern: "Random.bytes(...)" }
+      - { pattern: "Random.new(...).rand(...)" }
+      - { pattern: "Random.new(...).bytes(...)" }
+      - { pattern: "$A.sample(...)" }
+      - { pattern: "$A.shuffle(...)" }
+    constraints:
+      - { metavar: RK, matches: "^(?![\\s\\S]*(_at|_expires|_expiry|_ttl|_count|_length|_delay|_timeout|_AT|_EXPIRES|_EXPIRY|_TTL|_COUNT|_LENGTH|_DELAY|_TIMEOUT)$)[\\s\\S]*?([Tt]oken(?!i[sz])|TOKEN|[Ss]ecret|SECRET|[Pp]ass(word|wd)|PASS(WORD|WD)|[Nn]once|NONCE|[Ss]alt|SALT|(^[@$]{0,2}|_)(otp|OTP)(_|$)|[Ss]ession_?([Ii]d|ID|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Cc]ode|[Kk]ey)|[Vv]erif(y|ication)_?[Cc]ode|[Cc]onfirmation_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)" }
+      - { metavar: RF, matches: "^(?!\\w*(_at|_expires|_expiry|_ttl|_count|_length|_delay|_timeout)$)\\w*?([Tt]oken(?!i[sz])|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|(^|_)otp(_|$)|[Ss]ession_?id|[Rr]eset_?code|[Vv]erif(y|ication)_?code|[Cc]onfirmation_?code|[Cc]srf|(api|secret|private|encryption|signing|access)_?key)" }
+  - id: rb.jwt-unverified
+    severity: high
+    languages: [ruby]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (verify = false, the unsigned 'none' algorithm, or verify_expiration: false)"
+    fix: 'Decode with verification on and a pinned algorithm: JWT.decode(token, key, true, algorithm: "HS256"); never accept "none".'
+    pattern-either:
+      # A nil key alone is not a finding: with verification on, a JWKS loader
+      # or a key-finder block supplies the key (Auth0 / Cognito).
+      - { pattern: "JWT.decode($T, $K, false, ...)" }
+      - { pattern: "JWT.encode($P, $K, $ALG, ...)" }
+      # Options (keyword arguments or an options hash) of a decode / encode call.
+      - { pattern: "algorithm: $ALG", pattern-inside: ["JWT.decode(...)", "JWT.encode(...)"] }
+      - { pattern: "algorithms: $ALGS", pattern-inside: ["JWT.decode(...)"] }
+      - { pattern: "verify_expiration: false", pattern-inside: ["JWT.decode(...)"] }
+    constraints:
+      - { metavar: ALG, matches: '^["''](none|None|NONE)["'']$' }
+      - { metavar: ALGS, matches: '["''](none|None|NONE)["'']' }
+  - id: rb.plaintext-password-compare
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared or looked up in plaintext (stored without a password hash)"
+    fix: "Store a slow salted hash (has_secure_password / BCrypt / argon2) and verify with authenticate or BCrypt::Password#==."
+    pattern-either:
+      - { pattern: "$U.$PW == $X" }
+      - { pattern: "$X == $U.$PW" }
+      - { pattern: "$U.$PW != $X" }
+      - { pattern: "$X != $U.$PW" }
+      - { pattern: "$U[$PS] == $X" }
+      - { pattern: "$X == $U[$PS]" }
+      # Constant-time, but still a plaintext stored password.
+      - { pattern: "$SU.secure_compare($U.$PW, $X)" }
+      - { pattern: "$SU.secure_compare($X, $U.$PW)" }
+      - { pattern: "secure_compare($U.$PW, $X)" }
+      # A lookup by the password itself means the column holds plaintext.
+      - { pattern: "$M.$FB(..., password: $X, ...)" }
+    constraints:
+      - { metavar: PW, matches: "^(password|passwd|pwd)$" }
+      - { metavar: PS, matches: '^(:password|:passwd|"password"|''password'')$' }
+      - { metavar: FB, matches: "^(find_by|find_by!|where|exists\\?|find_or_initialize_by)$" }
+      # Not a hash / digest / confirmation value, nil or an empty string.
+      - { metavar: X, matches: '^(?!["'']{2}$)(?!nil$)(?!.*([Hh]ash|HASH|[Dd]igest|DIGEST|md5|MD5|sha|SHA|[Bb]crypt|BCrypt|BCRYPT|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|[Nn]ew_?[Pp]assword|[Oo]ld_?[Pp]assword|[Pp]assword_?2))' }
+      # Request data on both sides is a confirmation check, not a stored password.
+      - { metavar: U, matches: "^(?!(params|request|cookies|session)\\b)" }
+  - id: rb.redos
+    severity: low
+    languages: [ruby]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS); Ruby >= 3.2 memoizes most such patterns, and Regexp.timeout bounds the rest"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier), set Regexp.timeout, and bound input length."
+    pattern-either:
+      - { pattern: "$V = $RE" }
+      - { pattern: "$X =~ $RE" }
+      - { pattern: "$RE =~ $X" }
+      - { pattern: "$X !~ $RE" }
+      - { pattern: "$X.$RM($RE, ...)" }
+      - { pattern: "$RE.$RRM(...)" }
+      - { pattern: "Regexp.new($RES, ...)" }
+      # validates :email, format: { with: /.../ }
+      - { pattern: "with: $RE" }
+    constraints:
+      - { metavar: RM, matches: "^(match|match\\?|scan|gsub|gsub!|sub|sub!|split|index|rindex|slice|slice!|partition|rpartition|grep|grep_v)$" }
+      - { metavar: RRM, matches: "^(match|match\\?)$" }
+      # A regex literal (/.../ or %r{...}) for RE; a string literal for Regexp.new.
+      - { metavar: RE, matches: "^(/|%r)" }
+      - { metavar: RES, matches: "^[\"']" }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RES, matches: '^(?!.*[*+?}]\+)' }
+      # A group holding a quantifier, itself quantified: (a+)+, (\w+\s?)*, (x*){2,}.
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      - { metavar: RES, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+  # ---------------------------------------------------------------------------
+  # Pack D: configuration and transport (spec §5.4, §7.3). Rails settings live
+  # in Ruby code (config/environments/*.rb, config/initializers/*.rb,
+  # config/application.rb). Rules whose settings are local-only conveniences in
+  # development carry a file-matches that skips config/environments/
+  # development.rb and test.rb (any development.rb / test.rb basename).
+  # ---------------------------------------------------------------------------
+  - id: rb.insecure-cookie
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is set without HttpOnly / Secure, or with SameSite=None (session store, cookies jar, Rack session middleware)"
+    fix: "Set httponly: true and secure: true (and same_site: :lax or :strict) on session and authentication cookies."
+    pattern-either:
+      # Cookie options (keyword arguments or an options hash) of a session
+      # store, the Rack session middleware, a cookies-jar write or a Rack
+      # set_cookie: pair patterns match the entry, the call is an ancestor.
+      - { pattern: "httponly: false", pattern-inside: ["$SS.session_store(...)", "session_store(...)", "use(Rack::Session::Cookie, ...)", "$CK[$K] = $V", "$RS.set_cookie(...)"] }
+      - { pattern: ":httponly => false", pattern-inside: ["$SS.session_store(...)", "session_store(...)", "use(Rack::Session::Cookie, ...)", "$CK[$K] = $V", "$RS.set_cookie(...)"] }
+      - { pattern: "secure: false", pattern-inside: ["$SS.session_store(...)", "session_store(...)", "use(Rack::Session::Cookie, ...)", "$CK[$K] = $V", "$RS.set_cookie(...)"] }
+      - { pattern: ":secure => false", pattern-inside: ["$SS.session_store(...)", "session_store(...)", "use(Rack::Session::Cookie, ...)", "$CK[$K] = $V", "$RS.set_cookie(...)"] }
+      - { pattern: "same_site: :none", pattern-inside: ["$SS.session_store(...)", "session_store(...)", "use(Rack::Session::Cookie, ...)", "$CK[$K] = $V", "$RS.set_cookie(...)"] }
+      - { pattern: ":same_site => :none", pattern-inside: ["$SS.session_store(...)", "session_store(...)", "use(Rack::Session::Cookie, ...)", "$CK[$K] = $V", "$RS.set_cookie(...)"] }
+      - { pattern: "$C.cookies_same_site_protection = :none" }
+      # Heuristic: an authentication-named cookie written with no HttpOnly
+      # option (Rails cookies are script-readable by default). A value that
+      # sets httponly, or that the option clauses above already report, is left out.
+      - { pattern: "$AJ[$AK] = $AV" }
+    constraints:
+      - { metavar: CK, matches: '^cookies(\.(permanent|signed|encrypted))*$' }
+      - { metavar: AJ, matches: '^cookies(\.permanent)?$' }
+      # An auth / session / remember-me token name; not a CSRF token cookie (an
+      # SPA reads XSRF-TOKEN from script by design) or a word that merely
+      # contains one (author, session_expired).
+      - { metavar: AK, matches: '^(?![\s\S]*([cx]srf|[CX]SRF))(:|["''])(\w*_)?(auth(_?token|_?key|entication_token|_?id)?|token|session(_?(id|key|token))?|remember(_\w+)?|sid)["'']?$' }
+      # Not a deletion: a nil / "" value clears the cookie (a logout) and stores no token.
+      - { metavar: AV, matches: '^(?!(nil|""|'''')$)(?![\s\S]*httponly)(?![\s\S]*(secure|same_site)["'']?\s*(:|=>)\s*(false|:none))' }
+  - id: rb.cleartext-http
+    severity: low
+    languages: [ruby]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Traffic is sent over cleartext HTTP (force_ssl off, use_ssl off, or an http:// URL in an HTTP client call)"
+    fix: "Use https:// endpoints, keep use_ssl on, and set config.force_ssl = true in production."
+    file-matches: '^(?!(.*/)?(development|test)\.rb$)'
+    pattern-either:
+      - { pattern: "$C.force_ssl = false" }
+      - { pattern: "$H.use_ssl = false" }
+      - { pattern: "$NH.$NM($URL, ...)" }
+      - { pattern: "$NH.$NM(URI($URL), ...)" }
+      - { pattern: "$NH.$NM(URI.parse($URL), ...)" }
+      - { pattern: "$HC.$HM($URL, ...)" }
+      - { pattern: "$HC.$HM(..., url: $URL, ...)" }
+      - { pattern: "RestClient::Request.execute(..., url: $URL, ...)" }
+      - { pattern: "URI.open($URL, ...)" }
+      - { pattern: "open($URL, ...)" }
+    constraints:
+      - { metavar: NH, matches: '^(::)?Net::HTTP$' }
+      - { metavar: NM, matches: '^(get|get_response|get_print|post|post_form)$' }
+      - { metavar: HC, matches: '^(::)?(HTTParty|RestClient|Faraday|Excon|HTTP|Typhoeus)$' }
+      - { metavar: HM, matches: '^(get|post|put|patch|delete|head|options|new)$' }
+      # Not loopback, and not the link-local cloud metadata endpoint or the
+      # Android emulator's host alias: plain http by design (py.cleartext-http).
+      - { metavar: URL, matches: '^["'']http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"'']|$))' }
+  - id: rb.cleartext-http-production
+    severity: low
+    languages: [ruby]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "The production environment never enables config.force_ssl: requests and cookies may travel over cleartext HTTP"
+    fix: "Set config.force_ssl = true in config/environments/production.rb (with config.assume_ssl = true behind a TLS-terminating proxy)."
+    # config/environments/production.rb (any production.rb basename) whose
+    # configure block sets no force_ssl at all (a commented-out line counts as
+    # unset; an explicit `= false` is rb.cleartext-http's). Known limit: the
+    # finding anchors on the configure block, so a production.rb with several
+    # configure blocks reports one finding per block (a file-level fact,
+    # repeated).
+    file-matches: '(^|/)production\.rb$'
+    pattern: "$APP.configure do\n  ...\nend"
+    file-not-contains: ["$FC.force_ssl = $FV"]
+    constraints:
+      - { metavar: APP, matches: '^(Rails\.application|(::)?\w+(::\w+)*::Application)$' }
+  - id: rb.cert-validation-disabled
+    severity: high
+    languages: [ruby]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or host-name verification is disabled (VERIFY_NONE, verify: false, verify_ssl: false)"
+    fix: "Keep peer verification on (OpenSSL::SSL::VERIFY_PEER, the client default); trust a private CA with ca_file / cert_store instead of disabling checks."
+    pattern-either:
+      - { pattern: "OpenSSL::SSL::VERIFY_NONE" }
+      - { pattern: "::OpenSSL::SSL::VERIFY_NONE" }
+      - { pattern: "$H.verify_hostname = false" }
+      # Faraday: ssl: { verify: false } / conn.ssl.verify = false; HTTParty: a
+      # verify: false option on a request verb.
+      - { pattern: "verify: false", pattern-inside: ["ssl: $SSL", ":ssl => $SSL", "$HX.$HV(...)"] }
+      - { pattern: ":verify => false", pattern-inside: ["ssl: $SSL", ":ssl => $SSL", "$HX.$HV(...)"] }
+      - { pattern: "$FC.ssl.verify = false" }
+      # RestClient, Excon and Typhoeus / Ethon option names.
+      - { pattern: "verify_ssl: false" }
+      - { pattern: ":verify_ssl => false" }
+      - { pattern: "ssl_verify_peer: false" }
+      - { pattern: ":ssl_verify_peer => false" }
+      - { pattern: "$EX.defaults[$EK] = false" }
+      - { pattern: "ssl_verifypeer: false" }
+      - { pattern: ":ssl_verifypeer => false" }
+      - { pattern: "ssl_verifyhost: 0" }
+      - { pattern: ":ssl_verifyhost => 0" }
+    constraints:
+      - { metavar: HV, matches: '^(get|post|put|patch|delete|head|options|request|perform_request)$' }
+      - { metavar: EX, matches: '^(::)?Excon$' }
+      - { metavar: EK, matches: '^:ssl_verify_peer$' }
+  - id: rb.weak-tls-version
+    severity: high
+    languages: [ruby]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "An obsolete SSL / TLS protocol version (SSLv2, SSLv3, TLS 1.0 or 1.1) is enabled or pinned"
+    fix: "Require TLS 1.2 or later: min_version = OpenSSL::SSL::TLS1_2_VERSION (or :TLS1_2); never pin ssl_version to SSLv3 / TLSv1 / TLSv1_1."
+    pattern-either:
+      - { pattern: "$X.ssl_version = $TV" }
+      - { pattern: "$X.min_version = $TV" }
+      - { pattern: "$X.max_version = $TV" }
+      - { pattern: "$SC.new($TV)" }
+      - { pattern: "ssl_version: $TV" }
+      - { pattern: ":ssl_version => $TV" }
+      - { pattern: "min_version: $TV" }
+      - { pattern: ":min_version => $TV" }
+      - { pattern: "max_version: $TV" }
+      - { pattern: ":max_version => $TV" }
+      # Faraday's ssl options name the protocol `version`.
+      - { pattern: "version: $TV", pattern-inside: ["ssl: $SSL", ":ssl => $SSL"] }
+    constraints:
+      - { metavar: SC, matches: '^(::)?OpenSSL::SSL::SSLContext$' }
+      - { metavar: TV, matches: '^(:|["'']|(::)?OpenSSL::SSL::)?(SSLv2|SSLv3|TLSv1|TLSv1_1|SSL2|SSL3|TLS1|TLS1_1)(_VERSION)?["'']?$' }
+  - id: rb.debug-enabled
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug error pages or an interactive debugging console are enabled outside development (consider_all_requests_local, better_errors / web-console, Sinatra show_exceptions)"
+    fix: "Keep consider_all_requests_local false outside development, put better_errors / web-console / binding_of_caller in the Gemfile's development group, and never open web-console to every address."
+    file-matches: '^(?!(.*/)?(development|test)\.rb$)'
+    pattern-either:
+      - { pattern: "$C.consider_all_requests_local = true" }
+      - { pattern: "$MW.use(BetterErrors::Middleware, ...)" }
+      - { pattern: "$C.web_console.$WI = $IPS" }
+      # Gemfile: a debugging-console gem outside the development / test groups.
+      # A group: / groups: option names the group itself (each argument is
+      # checked: a version, require: false or platforms: may sit around it).
+      - { pattern: "gem($G)", pattern-not-inside: ["group(...) do\n  ...\nend"] }
+      - { pattern: "gem($G, $GA)", pattern-not-inside: ["group(...) do\n  ...\nend"] }
+      - { pattern: "gem($G, $GA, $GB)", pattern-not-inside: ["group(...) do\n  ...\nend"] }
+      - { pattern: "gem($G, $GA, $GB, $GC)", pattern-not-inside: ["group(...) do\n  ...\nend"] }
+      # Sinatra exception pages (stack trace and environment) outside a
+      # development-only configure block.
+      - pattern: "set($SE, true)"
+        pattern-not-inside: ["configure(:development, ...) do\n  ...\nend", "configure(:test, ...) do\n  ...\nend"]
+      - pattern: "enable($SE)"
+        pattern-not-inside: ["configure(:development, ...) do\n  ...\nend", "configure(:test, ...) do\n  ...\nend"]
+    constraints:
+      - { metavar: WI, matches: '^(allowed_ips|whitelisted_ips|permissions)$' }
+      - { metavar: IPS, matches: '(0\.0\.0\.0/0|::/0)' }
+      - { metavar: G, matches: '^["''](better_errors|web-console|binding_of_caller)["'']$' }
+      - { metavar: GA, matches: '^(?!:?groups?\s*(:|=>))' }
+      - { metavar: GB, matches: '^(?!:?groups?\s*(:|=>))' }
+      - { metavar: GC, matches: '^(?!:?groups?\s*(:|=>))' }
+      - { metavar: SE, matches: '^:show_exceptions$' }
+  - id: rb.permissive-hosts
+    severity: low
+    languages: [ruby]
+    cwe: CWE-183
+    owasp: "A05:2021"
+    message: "Rails host authorization admits any Host header (config.hosts cleared, a match-all pattern, or a host_authorization exclude that is always true)"
+    fix: "List the host names the application serves in config.hosts (a leading dot admits subdomains) and exclude only specific paths such as a health check."
+    file-matches: '^(?!(.*/)?(development|test)\.rb$)'
+    pattern-either:
+      - { pattern: "$C.hosts.clear" }
+      - { pattern: "$C.hosts = $NH" }
+      - { pattern: "$C.hosts << $HP" }
+      - { pattern: "$C.host_authorization = $HA" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)config$' }
+      - { metavar: NH, matches: '^(nil|\[\s*\])$' }
+      - { metavar: HP, matches: '^((/|%r\{)(\\A|\^)?\.[*+](\\z|\\Z|\$)?(/|\})[a-z]*|IPAddr\.new\(["''](0\.0\.0\.0/0|::/0)["'']\)|["''](0\.0\.0\.0/0|::/0)["''])$' }
+      - { metavar: HA, matches: 'exclude["'']?\s*(:|=>)\s*(->\s*(\([^)]*\))?\s*(\{\s*true\s*\}|do\s+true\s+end)|(lambda|proc|Proc\.new)\s*(\{\s*(\|[^|]*\|)?\s*true\s*\}|do\s*(\|[^|]*\|)?\s*true\s+end))' }
+  - id: rb.cors-permissive
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin: rack-cors with a wildcard / always-true origin and credentials, or a literal Access-Control-Allow-Origin: *"
+    fix: "List the exact origins in rack-cors `origins`; never combine a wildcard or always-true origin with credentials: true."
+    pattern-either:
+      # rack-cors: a wildcard origin in an allow block whose resource sends credentials.
+      - { pattern: "origins($O, ...)", pattern-inside: ["allow do\n  ...\n  resource(..., credentials: true, ...)\n  ...\nend", "allow do\n  ...\n  resource(..., :credentials => true, ...)\n  ...\nend"] }
+      - { pattern: "origins(..., $O)", pattern-inside: ["allow do\n  ...\n  resource(..., credentials: true, ...)\n  ...\nend", "allow do\n  ...\n  resource(..., :credentials => true, ...)\n  ...\nend"] }
+      - { pattern: "origins { |$OS, $OE| true }", pattern-inside: ["allow do\n  ...\n  resource(..., credentials: true, ...)\n  ...\nend", "allow do\n  ...\n  resource(..., :credentials => true, ...)\n  ...\nend"] }
+      - { pattern: "origins do |$OS, $OE|\n  true\nend", pattern-inside: ["allow do\n  ...\n  resource(..., credentials: true, ...)\n  ...\nend", "allow do\n  ...\n  resource(..., :credentials => true, ...)\n  ...\nend"] }
+      # A literal wildcard written by hand (a reflected origin is rb.cors-reflection's).
+      - { pattern: "$RH[$HN] = $HV" }
+      - { pattern: "$RS.set_header($HN, $HV)" }
+    constraints:
+      - { metavar: O, matches: '^(["'']\*["'']|(/|%r\{)(\\A|\^)?\.[*+](\\z|\$)?(/|\})[a-z]*)$' }
+      - { metavar: RH, matches: '^(response\.headers|headers)$' }
+      - { metavar: RS, matches: '^response$' }
+      - { metavar: HN, matches: '^["''][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin["'']$' }
+      - { metavar: HV, matches: '^["'']\*["'']$' }
+  - id: rb.xxe-enabled
+    severity: high
+    languages: [ruby]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: "XML parser is configured to expand entities or load external DTDs (Nokogiri NOENT / DTDLOAD, LibXML substitute_entities)"
+    fix: "Parse with the defaults (no NOENT / DTDLOAD; Nokogiri adds NONET by default) and never enable entity substitution for untrusted XML."
+    pattern-either:
+      # Nokogiri::XML(xml) { |config| config.noent }: the option is called on the
+      # parse-config block's own parameter, directly or after other options
+      # (config.strict.noent.dtdload); or on a ParseOptions.new chain. Any other
+      # receiver's .noent / .dtdload is not Nokogiri's.
+      - { pattern: "$PR.$XO", pattern-inside: ["Nokogiri::XML(...) { |$PR| ... }", "Nokogiri::XML(...) do |$PR|\n  ...\nend", "$NK.$NP(...) { |$PR| ... }", "$NK.$NP(...) do |$PR|\n  ...\nend"] }
+      - { pattern: "$PR.$O1.$XO", pattern-inside: ["Nokogiri::XML(...) { |$PR| ... }", "Nokogiri::XML(...) do |$PR|\n  ...\nend", "$NK.$NP(...) { |$PR| ... }", "$NK.$NP(...) do |$PR|\n  ...\nend"] }
+      - { pattern: "$PR.$O1.$O2.$XO", pattern-inside: ["Nokogiri::XML(...) { |$PR| ... }", "Nokogiri::XML(...) do |$PR|\n  ...\nend", "$NK.$NP(...) { |$PR| ... }", "$NK.$NP(...) do |$PR|\n  ...\nend"] }
+      - { pattern: "$NPO.$XO" }
+      - { pattern: "Nokogiri::XML::ParseOptions::NOENT" }
+      - { pattern: "Nokogiri::XML::ParseOptions::DTDLOAD" }
+      - { pattern: "Nokogiri::XML::ParseOptions::DTDVALID" }
+      - { pattern: "$LX.default_substitute_entities = true" }
+      - { pattern: "$LX.default_load_external_dtd = true" }
+      - { pattern: "LibXML::XML::Parser::Options::NOENT" }
+      - { pattern: "LibXML::XML::Parser::Options::DTDLOAD" }
+      - { pattern: "XML::Parser::Options::NOENT" }
+      - { pattern: "XML::Parser::Options::DTDLOAD" }
+    constraints:
+      - { metavar: LX, matches: '^(::)?(LibXML::)?XML$' }
+      - { metavar: XO, matches: '^(noent|dtdload|dtdvalid)$' }
+      # Nokogiri::XML::Document.parse(...), Nokogiri::XML.parse(...), Nokogiri.XML(...).
+      - { metavar: NK, matches: '^(::)?Nokogiri(::XML(::Document)?)?$' }
+      - { metavar: NPO, matches: '^(::)?Nokogiri::XML::ParseOptions\.new\b' }
+  - id: rb.websocket-origin
+    severity: high
+    languages: [ruby]
+    cwe: CWE-1385
+    owasp: "A01:2021"
+    message: "Action Cable accepts WebSocket connections from any origin (request forgery protection off, or a match-all allowed_request_origins)"
+    fix: "Keep disable_request_forgery_protection false and list the exact origins in allowed_request_origins."
+    file-matches: '^(?!(.*/)?(development|test)\.rb$)'
+    pattern-either:
+      - { pattern: "$C.disable_request_forgery_protection = true" }
+      - { pattern: "$C.allowed_request_origins = $AO" }
+    constraints:
+      # A match-all regex (optionally scheme-prefixed), alone or in a list; or a
+      # scheme-only one (/http:\/\/*/ is "http:/" plus any slashes, so every
+      # http origin): nothing after the scheme pins a host.
+      - { metavar: AO, matches: '(^|[\[,]\s*)((/|%r\{)(\\A|\^)?(https?\??:(\\/|/){2})?\.[*+](\\z|\$)?(/|\})|/\^?https?\??:(\\/){1,2}\*?\$?/|%r\{(\\A|\^)?https?\??:/{1,2}\*?(\\z|\$)?\})' }
+  - id: rb.clickjacking-disabled
+    severity: low
+    languages: [ruby]
+    cwe: CWE-1021
+    owasp: "A05:2021"
+    message: "Clickjacking protection is disabled (X-Frame-Options removed or ALLOWALL, default_headers without it, CSP frame-ancestors *)"
+    fix: "Keep X-Frame-Options SAMEORIGIN / DENY (the Rails default header) or a CSP frame_ancestors directive naming the allowed parents."
+    pattern-either:
+      - { pattern: "$RH.$DM($XFO)" }
+      - { pattern: "$RH[$XFO] = $XV" }
+      - { pattern: "$XFO => $XV", pattern-inside: ["$RH.$MM(...)", "$C.default_headers = $DH"] }
+      # The whole default header set replaced by one that leaves X-Frame-Options out.
+      - { pattern: "$C.default_headers = $NDH" }
+      - { pattern: "$P.frame_ancestors($FA, ...)" }
+      - { pattern: "$P.frame_ancestors(..., $FA)" }
+      - { pattern: "$C.x_frame_options = $SXV" }
+    constraints:
+      - { metavar: RH, matches: '(^|\.)(headers|default_headers)$' }
+      - { metavar: DM, matches: '^(delete|except!|except)$' }
+      - { metavar: MM, matches: '^(merge!|merge|update|store)$' }
+      - { metavar: XFO, matches: '^["''][Xx]-[Ff]rame-[Oo]ptions["'']$' }
+      - { metavar: XV, matches: '^(["''](ALLOWALL|allowall|ALLOW-FROM[^"'']*|allow-from[^"'']*)?["'']|nil)$' }
+      - { metavar: NDH, matches: '^\{(?![\s\S]*[Xx]-[Ff]rame-[Oo]ptions)' }
+      - { metavar: FA, matches: '^["''](\*|https?:)["'']$' }
+      - { metavar: SXV, matches: '^((::)?SecureHeaders::OPT_OUT|["''](ALLOWALL|allowall|ALLOW-FROM[^"'']*)["'']|nil)$' }
+  - id: rb.autoescape-disabled
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-116
+    owasp: "A03:2021"
+    message: "Template auto-escaping is disabled (Haml escape_html: false, Slim disable_escape: true, escape_html_entities_in_json = false)"
+    fix: "Keep Haml escape_html and Slim escaping on (mark trusted markup with html_safe locally), and leave escape_html_entities_in_json true."
+    pattern-either:
+      - { pattern: "$HO[$HK] = false" }
+      - { pattern: "escape_html: false" }
+      - { pattern: ":escape_html => false" }
+      - { pattern: "$SO[$SK] = true" }
+      - { pattern: "disable_escape: true" }
+      - { pattern: ":disable_escape => true" }
+      - { pattern: "$C.escape_html_entities_in_json = false" }
+    constraints:
+      - { metavar: HO, matches: '^(::)?Haml(::\w+)*\.(options|defaults)$' }
+      - { metavar: HK, matches: '^:escape_html$' }
+      - { metavar: SO, matches: '^(::)?Slim(::\w+)*\.(options|default_options)$' }
+      - { metavar: SK, matches: '^:disable_escape$' }
+  - id: rb.grpc-insecure
+    severity: medium
+    languages: [ruby]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server port without transport security (:this_channel_is_insecure / :this_port_is_insecure)"
+    fix: "Use GRPC::Core::ChannelCredentials (client) and GRPC::Core::ServerCredentials (server) with TLS."
+    pattern-either:
+      - { pattern: ":this_channel_is_insecure" }
+      - { pattern: ":this_port_is_insecure" }
+  - id: rb.stacktrace-exposure
+    severity: low
+    languages: [ruby]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: "An exception's backtrace or full message is sent to the client"
+    fix: "Log the exception (logger.error(e.full_message)) and return a generic error message with a correlation id."
+    pattern-either:
+      - { pattern: "$E.backtrace", pattern-inside: ["render(...)", "$RC.render(...)", "halt(...)", "body(...)", "json(...)", "send_data(...)", "$RS.body = $BV"] }
+      - { pattern: "$E.backtrace_locations", pattern-inside: ["render(...)", "$RC.render(...)", "halt(...)", "body(...)", "json(...)", "send_data(...)", "$RS.body = $BV"] }
+      - { pattern: "$E.full_message(...)", pattern-inside: ["render(...)", "$RC.render(...)", "halt(...)", "body(...)", "json(...)", "send_data(...)", "$RS.body = $BV"] }

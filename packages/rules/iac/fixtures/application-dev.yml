@@ -1,0 +1,13 @@
+server:
+  port: 8080
+  error:
+    include-stacktrace: always # expect-finding: iac.debug-config
+spring:
+  h2:
+    console:
+      enabled: true # expect-finding: iac.debug-config
+  web:
+    cors:
+      allowed-origins: "*" # expect-finding: iac.cors-config
+      allow-credentials: true
+management.endpoints.web.exposure.include: "*" # expect-finding: iac.debug-config

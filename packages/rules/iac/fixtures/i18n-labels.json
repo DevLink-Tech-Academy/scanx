@@ -1,0 +1,7 @@
+{
+  // Not secrets: UI labels (i18n) and placeholders.
+  "LABEL_PASSWORD": "Passwort",
+  "MANDATORY_NEW_PASSWORD": "新しいパスワード",
+  "LABEL_API_KEY": "Wachtwoord",
+  "api_key": "________________"
+}

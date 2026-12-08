@@ -1,0 +1,122 @@
+# ASP.NET views (Razor .cshtml / .razor, Web Forms .aspx / .ascx / .master).
+# Every C# rule in base.yaml also runs on a view's code (pre-processed into C#
+# by the razor / aspx executors) unless it is marked `views: false`; the rules
+# below look at the view's output spans instead (`view:` clauses).
+#
+# View sources: a view's model and view data come from the controller, which
+# commonly copies request data into them. They join the C# request sources for
+# every C# taint rule run on view code. The model (`view-model: true`) is linked
+# to the controllers / page models that render the view: a view every render of
+# which passes a clean model drops it; an unlinked view keeps it unless
+# `sast.views.modelSourceWhenUnlinked: false`. ViewBag / ViewData / TempData can
+# be set anywhere and always stay sources.
+extends-sources:
+  languages: [razor, aspx]
+  sources:
+    - { pattern: "Model", view-model: true }
+    - { pattern: "Model.$X", view-model: true }
+    - { pattern: "ViewBag.$X" }
+    - { pattern: "ViewData[$X]" }
+    - { pattern: "TempData[$X]" }
+rules:
+  - id: cs.view-raw-output
+    severity: high
+    languages: [razor, aspx]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: "A view writes a non-constant value into the page without HTML encoding (@Html.Raw, <%= %>, MarkupString)"
+    fix: "Output the value with @value / <%: value %> (HTML-encoded); if markup is required, sanitize it with an allow-list HTML sanitizer first."
+    # Raw output in a script block or event handler is cs.view-script-context.
+    # Not flagged: a literal argument, an explicit HTML/attribute encoder or sanitizer,
+    # and (Web Forms view engine) MVC Html/Ajax/Url helpers, which encode their own output.
+    view:
+      kind: [raw]
+      context: [html, attribute, url-attribute, style]
+      text-not-matches: '^\s*(?:(?:Html\s*\.\s*Raw|new\s+(?:\w+\.)*(?:Mvc)?HtmlString|new\s+MarkupString|(?:\w+\.)*MvcHtmlString\s*\.\s*Create)\s*\(\s*)?(?:"(?:[^"\\]|\\.)*"|@"(?:[^"]|"")*"|-?\d+(?:\.\d+)?|true|false|null|nameof\s*\([^()]*\)|[Ss]tring\.Empty)\s*\)?\s*$|(?:Html|Attribute)Encode\s*\(|Sanitize\w*\s*\(|^\s*Json\s*\.\s*Serialize\s*\(|^\s*(?:Html|Ajax|Url)\s*\.\s*(?!Raw\b)\w+|^\s*(?:\w+\.)*ClientID\s*$|^\s*(?:\w+\s*\.\s*)*Resolve(?:Client)?Url\s*\(\s*"'
+  - id: cs.view-script-context
+    severity: medium
+    languages: [razor, aspx]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: "A view writes a non-constant value into a script block, an event handler or a javascript: URL; HTML encoding does not make it safe there"
+    fix: "Pass the value through a data- attribute, or JavaScript-encode it (HttpUtility.JavaScriptStringEncode / JsonSerializer with an HTML-safe encoder) and never Html.Raw serialized JSON into a <script> block."
+    view:
+      # HTML-encoded output: not JavaScript encoding. Constants, route URLs and JS/JSON encoders are fine.
+      - kind: [encoded]
+        context: [script, event-attribute]
+        text-not-matches: '^\s*(?:"(?:[^"\\]|\\.)*"|@"(?:[^"]|"")*"|-?\d+(?:\.\d+)?|true|false|null|nameof\s*\([^()]*\))\s*$|^\s*Url\s*\.\s*(?:Action|Content|RouteUrl)\s*\(|JavaScriptStringEncode\s*\(|Json\s*\.\s*Encode\s*\(|JsonConvert\s*\.\s*SerializeObject\s*\(|JsonSerializer\s*\.\s*Serialize\s*\('
+      # Raw output (including serialized JSON: a "</script>" inside it ends the block). ASP.NET Core's
+      # Json.Serialize escapes HTML-significant characters, so its output is not flagged.
+      - kind: [raw]
+        context: [script, event-attribute]
+        text-not-matches: '^\s*(?:(?:Html\s*\.\s*Raw|new\s+(?:\w+\.)*(?:Mvc)?HtmlString|new\s+MarkupString|(?:\w+\.)*MvcHtmlString\s*\.\s*Create)\s*\(\s*)?(?:"(?:[^"\\]|\\.)*"|@"(?:[^"]|"")*"|-?\d+(?:\.\d+)?|true|false|null)\s*\)?\s*$|JavaScriptStringEncode\s*\(|^\s*Json\s*\.\s*Serialize\s*\(|^\s*(?:Html|Ajax|Url)\s*\.\s*(?!Raw\b)\w+|^\s*(?:\w+\.)*ClientID\s*$|^\s*(?:\w+\s*\.\s*)*Resolve(?:Client)?Url\s*\(\s*"'
+  - id: cs.view-url-attribute
+    severity: medium
+    languages: [razor, aspx]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: "A view writes a non-constant value as the whole URL of an href / src / action attribute; a javascript: URL runs script when followed"
+    fix: "Build links with Url.Action / Url.Content / Url.RouteUrl, or validate the URL's scheme (http/https only) before rendering it."
+    view:
+      kind: [encoded]
+      context: [url-attribute]
+      data: { attrStart: true }
+      text-not-matches: '^\s*(?:"(?:[^"\\]|\\.)*"|@"(?:[^"]|"")*"|-?\d+)\s*$|^\s*(?:Url|Html)\s*\.\s*\w+\s*\(|^\s*(?:\w+\.)*ClientID\s*$|^\s*(?:\w+\s*\.\s*)*Resolve(?:Client)?Url\s*\(\s*"'
+  - id: cs.view-form-no-antiforgery
+    severity: medium
+    languages: [razor, aspx]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "A view renders a POST form without an antiforgery token (@Html.AntiForgeryToken)"
+    fix: "Emit @Html.AntiForgeryToken() inside the form and validate it with [ValidateAntiForgeryToken] (or use ASP.NET Core tag-helper forms, which add the token)."
+    group:
+      by: file
+      title: "View posts forms without an antiforgery token"
+    # Tag-helper forms (asp-*) get the token automatically; Web Forms server forms are
+    # protected by ViewState MAC / ViewStateUserKey instead.
+    view:
+      kind: [form]
+      data: { method: post, hasToken: false, tagHelper: false, webForms: false }
+  - id: cs.aspx-validate-request-off
+    severity: high
+    languages: [aspx]
+    cwe: CWE-20
+    owasp: "A05:2021"
+    message: "A Web Forms page turns off request validation (ValidateRequest=\"false\")"
+    fix: "Remove ValidateRequest=\"false\"; accept markup only in the fields that need it (ValidateRequestMode / AllowHtml) and encode all output."
+    view:
+      kind: [directive]
+      directive: { name: '^(?:page|control|master)$', attr: validaterequest, value: '^\s*false\s*$' }
+  - id: cs.aspx-viewstate-mac-off
+    severity: high
+    languages: [aspx]
+    cwe: CWE-642
+    owasp: "A08:2021"
+    message: "A Web Forms page turns off the ViewState MAC (EnableViewStateMac=\"false\"): a client can tamper with ViewState (and, unpatched, run code through it)"
+    fix: "Remove EnableViewStateMac=\"false\" (ASP.NET 4.5.2+ ignores it); keep the machine key secret."
+    view:
+      kind: [directive]
+      directive: { name: '^(?:page|control|master)$', attr: enableviewstatemac, value: '^\s*false\s*$' }
+  - id: cs.aspx-event-validation-off
+    severity: medium
+    languages: [aspx]
+    cwe: CWE-20
+    owasp: "A05:2021"
+    message: "A Web Forms page turns off event validation (EnableEventValidation=\"false\"): postbacks may carry values and events the page never rendered"
+    fix: "Remove EnableEventValidation=\"false\"; register legitimate client-generated values with ClientScript.RegisterForEventValidation."
+    view:
+      kind: [directive]
+      directive: { name: '^(?:page|control|master)$', attr: enableeventvalidation, value: '^\s*false\s*$' }
+  - id: cs.view-bind-eval
+    severity: low
+    languages: [aspx]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: "A Web Forms data binding (<%# Eval(...) %>) writes a value into the page without HTML encoding"
+    fix: "Use <%#: Eval(...) %> (encoded binding) or wrap the value in HttpUtility.HtmlEncode."
+    view:
+      kind: [bind]
+      context: [html]
+      data: { encoded: false }
+      text-matches: '\b(?:Eval|Bind)\s*\(|^\s*(?:Item|BindItem)\b'
+      text-not-matches: 'Encode\s*\('

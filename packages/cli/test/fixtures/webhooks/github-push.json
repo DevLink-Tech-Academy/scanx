@@ -1,0 +1,45 @@
+{
+  "ref": "refs/heads/develop",
+  "before": "6113728f27ae82c7b1a177c8d03f9e96e0adf246",
+  "after": "0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+  "created": false,
+  "deleted": false,
+  "forced": false,
+  "base_ref": null,
+  "compare": "https://github.com/acme/app/compare/6113728f27ae...0d1a26e67d8f",
+  "commits": [
+    {
+      "id": "0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+      "tree_id": "f9d2a07e9488b91af2641b26b9407fe22a451433",
+      "distinct": true,
+      "message": "Update README.md",
+      "timestamp": "2026-09-29T10:15:00+01:00",
+      "url": "https://github.com/acme/app/commit/0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+      "author": { "name": "Ada Committer", "email": "ada@example.test", "username": "ada" },
+      "committer": { "name": "Ada Committer", "email": "ada@example.test", "username": "ada" },
+      "added": [],
+      "removed": [],
+      "modified": ["README.md"]
+    }
+  ],
+  "head_commit": {
+    "id": "0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+    "message": "Update README.md",
+    "author": { "name": "Ada Committer", "email": "ada@example.test", "username": "ada" }
+  },
+  "repository": {
+    "id": 35129377,
+    "name": "app",
+    "full_name": "acme/app",
+    "private": true,
+    "owner": { "name": "acme", "login": "acme" },
+    "html_url": "https://github.com/acme/app",
+    "clone_url": "https://github.com/acme/app.git",
+    "git_url": "git://github.com/acme/app.git",
+    "ssh_url": "git@github.com:acme/app.git",
+    "default_branch": "main"
+  },
+  "pusher": { "name": "ada", "email": "ada@example.test" },
+  "organization": { "login": "acme", "id": 1 },
+  "sender": { "login": "ada", "id": 2 }
+}

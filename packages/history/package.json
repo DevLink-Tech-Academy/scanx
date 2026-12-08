@@ -1,0 +1,28 @@
+{
+  "name": "@scanx/history",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.2",
+    "@scanx/core": "0.1.0",
+    "@scanx/reporters": "0.1.0",
+    "pg": "^8.13.0",
+    "pg-connection-string": "^2.14.0",
+    "pgpass": "^1.0.5"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.0"
+  }
+}

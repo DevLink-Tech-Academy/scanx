@@ -1,0 +1,26 @@
+{
+  "id": "GHSA-urllib3-last",
+  "schema_version": "1.6.0",
+  "summary": "urllib3 issue with no fix yet",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "urllib3"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "1.25"
+            },
+            {
+              "last_affected": "1.26.4"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

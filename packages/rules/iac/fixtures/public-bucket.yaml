@@ -1,0 +1,16 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  PublicAssets:
+    Type: AWS::S3::Bucket
+    Properties:
+      AccessControl: PublicRead # expect-finding: iac.public-bucket
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false # expect-finding: iac.public-bucket
+        BlockPublicPolicy: false # expect-finding: iac.public-bucket
+  PrivateLogs:
+    Type: AWS::S3::Bucket
+    Properties:
+      AccessControl: Private
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true

@@ -1,0 +1,10 @@
+openapi: 3.0.0
+components:
+  schemas:
+    Login:
+      type: object
+      example:
+        password: P@ssw0rd123
+      properties:
+        password:
+          type: string

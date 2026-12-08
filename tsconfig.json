@@ -1,0 +1,1 @@
+{ "files": [], "references": [{ "path": "packages/core" }, { "path": "packages/parser" }, { "path": "packages/rules-engine" }, { "path": "packages/secrets" }, { "path": "packages/sca" }, { "path": "packages/sast" }, { "path": "packages/reporters" }, { "path": "packages/ai" }, { "path": "packages/history" }, { "path": "packages/cli" }] }

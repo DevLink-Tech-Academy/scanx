@@ -1,0 +1,48 @@
+# scanx worker (+ an optional PostgreSQL), written by `scanx service install --platform docker`.
+# Secrets live in .env (copy .env.example, fill it in, chmod 600) and never in this file.
+# The worker's scanx.yaml (queue.allowedRepos etc.) sits next to this file; with --listen,
+# set queue.listenHost: 0.0.0.0 there and publish the port on the host's internal address only.
+# To use an existing database instead, delete the postgres service and depends_on, and point
+# SCANX_DB_URL at it.
+services:
+  worker:
+    build:
+      context: ../..
+      dockerfile: ci/docker/Dockerfile
+    image: scanx-worker
+    restart: always
+    command: ["worker", "--path", "/var/lib/scanx", "--concurrency", "2", "--listen", "8080"]
+    env_file: .env
+    stop_grace_period: 330s
+    volumes:
+      # scanx.yaml must exist before `up` (it is never created as an empty directory).
+      - type: bind
+        source: ./scanx.yaml
+        target: /var/lib/scanx/scanx.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - scanx-work:/var/lib/scanx/.scanx-work
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  postgres:
+    image: postgres:16
+    restart: always
+    # Only the database's own variables (interpolated from .env), not the worker's tokens.
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - scanx-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+volumes:
+  scanx-work:
+  scanx-db:

@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    spec:
+      hostNetwork: true # expect-finding: iac.container-privileged
+      hostPID: false
+      containers:
+        - name: app
+          image: app:1
+          securityContext:
+            privileged: true # expect-finding: iac.container-privileged
+            allowPrivilegeEscalation: true # expect-finding: iac.container-privileged
+            runAsNonRoot: true
+            capabilities:
+              add: ["NET_BIND_SERVICE", "SYS_ADMIN"] # expect-finding: iac.container-privileged
+        - name: safe
+          image: app:1
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+      volumes:
+        - name: docker
+          hostPath:
+            path: /var/run/docker.sock # expect-finding: iac.container-privileged
+        - name: data
+          hostPath:
+            path: /srv/data

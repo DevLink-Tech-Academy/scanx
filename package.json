@@ -1,0 +1,32 @@
+{
+  "name": "scanx-monorepo",
+  "private": true,
+  "description": "Static application security scanner: SAST, secrets detection and dependency vulnerabilities, run as a CLI.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DevLink-Tech-Academy/scanx.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "pretest": "tsc -b",
+    "test": "vitest run",
+    "typecheck": "tsc -b",
+    "validate:nodegoat": "node scripts/validate-nodegoat.mjs",
+    "validate:live": "node scripts/validate-live.mjs",
+    "gen:coverage": "node scripts/gen-coverage.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^3.2.0"
+  }
+}

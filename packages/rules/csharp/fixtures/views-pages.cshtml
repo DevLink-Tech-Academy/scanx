@@ -1,0 +1,16 @@
+@page "/profile/{id}"
+@model ProfileModel
+@* A Razor Page: tag-helper forms carry the token unless it is switched off. *@
+<form method="post">
+    <input asp-for="Name" />
+</form>
+<form method="post" asp-page-handler="Save">
+    <input asp-for="Name" />
+</form>
+<form method="post" asp-page-handler="Delete" asp-antiforgery="false"> @* expect-finding: cs.view-form-no-antiforgery covers: Razor Pages *@
+    <button>Delete</button>
+</form>
+@functions {
+    [HttpPost]
+    public IActionResult OnPostSave(string name) { return Page(); }
+}

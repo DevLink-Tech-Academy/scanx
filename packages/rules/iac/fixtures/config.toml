@@ -1,0 +1,7 @@
+[server]
+port = 8080
+
+[db]
+user = "app"
+password = "correct-horse-battery" # expect-finding: iac.secret-in-config
+password_file = "/run/secrets/db"

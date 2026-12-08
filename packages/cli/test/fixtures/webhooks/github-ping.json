@@ -1,0 +1,14 @@
+{
+  "zen": "Keep it logically awesome.",
+  "hook_id": 30,
+  "hook": {
+    "type": "Organization",
+    "id": 30,
+    "name": "web",
+    "active": true,
+    "events": ["push"],
+    "config": { "content_type": "json", "insecure_ssl": "0", "url": "https://scanx.internal.example/hooks/github" }
+  },
+  "organization": { "login": "acme", "id": 1 },
+  "sender": { "login": "admin", "id": 3 }
+}

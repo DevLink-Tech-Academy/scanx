@@ -1,0 +1,25 @@
+<!-- scanx worker service (WinSW), written by `scanx service install`. No secrets here: the worker reads them from its env file. -->
+<service>
+  <id>scanx-worker</id>
+  <name>scanx-worker</name>
+  <description>scanx scan queue worker</description>
+  <executable>C:\Program Files\nodejs\node.exe</executable>
+  <arguments>"D:\scanx\packages\cli\dist\main.js" worker --path "D:\scanx worker" --env-file "D:\scanx worker\worker.env" --concurrency 3 --listen 8080</arguments>
+  <workingdirectory>D:\scanx worker</workingdirectory>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="10 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>330 sec</stoptimeout>
+  <logpath>D:\scanx worker\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+  <serviceaccount>
+    <username>CORP\svc-scanx</username>
+    <allowservicelogon>true</allowservicelogon>
+  </serviceaccount>
+</service>

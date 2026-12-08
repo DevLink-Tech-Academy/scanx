@@ -1,0 +1,1524 @@
+# Shared source set (Plan 7 Task 2): every taint rule in this pack inherits
+# these (a rule opts out with `inherit-sources: false`). Rules list only what is
+# specific to them — sinks, sanitizers, and (java) parameter-annotation sources,
+# which extends-sources cannot carry.
+extends-sources:
+  languages: [php]
+  sources:
+    - { pattern: "$_GET[$X]" }
+    - { pattern: "$_POST[$X]" }
+    - { pattern: "$_REQUEST[$X]" }
+    - { pattern: "$_COOKIE[$X]" }
+    - { pattern: "$_SERVER['HTTP_HOST']" }
+    - { pattern: "$_FILES[$X]" }
+    - { pattern: "$request->input($X)" }
+    - { pattern: "$request->get($X)" }
+    - { pattern: "$request->query($X)" }
+    - { pattern: "$request->all()" }
+    # Raw request body (phase 0 review I1): plain PHP and Symfony Request.
+    - { pattern: "file_get_contents('php://input')" }
+    - { pattern: "$request->getContent()" }
+rules:
+  - id: php.cmd-injection
+    severity: critical
+    languages: [php]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    message: User-controlled data reaches command execution
+    fix: Use escapeshellarg()/escapeshellcmd() or avoid shell execution entirely.
+    constraints:
+      - { metavar: BT, matches: '^`[^`]*`$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "system($DATA)" }
+        - { pattern: "exec($DATA)" }
+        - { pattern: "shell_exec($DATA)" }
+        - { pattern: "passthru($DATA)" }
+        # Phase 1 depth: pipes, the backtick operator, Symfony / Laravel Process.
+        - { pattern: "proc_open($DATA, ...)" }
+        - { pattern: "popen($DATA, ...)" }
+        # Backtick operator: a pattern cannot spell "any interpolation inside
+        # backticks", so the sink is any node whose whole text is one `...`
+        # expression (BT constraint below); taint is judged over the whole node.
+        - { pattern: "$BT" }
+        - { pattern: "Process::fromShellCommandline($DATA, ...)" }
+        - { pattern: "new Process($DATA, ...)" }
+        - { pattern: "Process::run($DATA, ...)" }
+        - { pattern: "Process::start($DATA, ...)" }
+      sanitizers:
+        - { pattern: "escapeshellarg($DATA)" }
+        - { pattern: "escapeshellcmd($DATA)" }
+  - id: php.code-injection
+    severity: critical
+    languages: [php]
+    cwe: CWE-95
+    owasp: "A03:2021"
+    message: User-controlled data reaches eval
+    fix: Never eval user input.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "assert($DATA, ...)" }
+        - { pattern: "create_function($A, $DATA)" }
+        - { pattern: "eval($DATA)" }
+  - id: php.file-inclusion
+    severity: critical
+    languages: [php]
+    cwe: CWE-98
+    owasp: "A03:2021"
+    message: User-controlled path reaches include/require
+    fix: Map user input to an allowlist of includable files.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "include($DATA)" }
+        - { pattern: "include_once($DATA)" }
+        - { pattern: "require($DATA)" }
+        - { pattern: "require_once($DATA)" }
+  - id: php.sql-injection
+    severity: critical
+    languages: [php]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: User-controlled data reaches a SQL query
+    fix: Use prepared statements with bound parameters.
+    # $DB->query is a generic name: a DOMXPath ($xpath / $xp) query is php.xpath-injection.
+    constraints:
+      - { metavar: DB, matches: "^(?!\\$x(path|p|Path)$)" }
+      # where() / andWhere() / orWhere() are generic names (an Eloquent where() binds
+      # its value): only a Doctrine QueryBuilder receiver ($qb, ...->createQueryBuilder()).
+      - { metavar: QB, matches: "([Qq][Bb]|[Qq]uery[Bb]uilder)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "mysqli_query($C, $DATA)" }
+        - { pattern: "$DB->query($DATA)" }
+        - { pattern: "$DB->exec($DATA)" }
+        - { pattern: "DB::raw($DATA)" }
+        - { pattern: "DB::select($DATA, ...)" }
+        - { pattern: "DB::statement($DATA, ...)" }
+        - { pattern: "$Q->whereRaw($DATA, ...)" }
+        - { pattern: "$Q->selectRaw($DATA, ...)" }
+        - { pattern: "$Q->orderByRaw($DATA, ...)" }
+        # Phase 1 depth: Doctrine DBAL connection methods (SQL is the first argument).
+        - { pattern: "$DB->executeQuery($DATA, ...)" }
+        - { pattern: "$DB->executeStatement($DATA, ...)" }
+        - { pattern: "$DB->fetchAllAssociative($DATA, ...)" }
+        - { pattern: "$DB->fetchAssociative($DATA, ...)" }
+        - { pattern: "$DB->fetchOne($DATA, ...)" }
+        # Phase 1 depth: Doctrine ORM DQL / native SQL / QueryBuilder expressions.
+        - { pattern: "$DB->createQuery($DATA, ...)" }
+        - { pattern: "$DB->createNativeQuery($DATA, ...)" }
+        - { pattern: "$QB->where($DATA)" }
+        - { pattern: "$QB->andWhere($DATA)" }
+        - { pattern: "$QB->orWhere($DATA)" }
+        # Phase 1 depth: pgsql.
+        - { pattern: "pg_query($C, $DATA)" }
+        - { pattern: "pg_query($DATA)" }
+        - { pattern: "pg_send_query($C, $DATA)" }
+  - id: php.weak-hash-md5
+    severity: medium
+    languages: [php]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: md5() is cryptographically broken for security purposes
+    pattern-either:
+      - { pattern: "md5($X)" }
+      # Phase 4 depth: the hash extension with 'md5'. md5_file() / hash_file()
+      # are not matched: they hash a file's contents by construction (asset
+      # versioning, download checksums), never a password or token.
+      - { pattern: "hash($HALG, ...)" }
+      - { pattern: "hash_init($HALG, ...)" }
+    constraints:
+      - { metavar: HALG, matches: '^["''][Mm][Dd]5["'']$' }
+  - id: php.ssrf
+    severity: high
+    languages: [php]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: User-controlled URL is fetched server-side (SSRF)
+    fix: Fetch only allowlisted hosts; never pass request data as a URL to file_get_contents/curl.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "file_get_contents($DATA, ...)" }
+        - { pattern: "curl_init($DATA)" }
+        - { pattern: "curl_setopt($C, CURLOPT_URL, $DATA)" }
+        - { pattern: "fopen($DATA, ...)" }
+        # Phase 2 depth: Guzzle / Symfony HttpClient (receiver-gated: get/request are generic names).
+        - { pattern: "$HTTPC->request($HTTPM, $DATA, ...)" }
+        - { pattern: "$HTTPC->get($DATA, ...)" }
+        - { pattern: "$HTTPC->post($DATA, ...)" }
+        - { pattern: "$HTTPC->put($DATA, ...)" }
+        - { pattern: "$HTTPC->patch($DATA, ...)" }
+        - { pattern: "$HTTPC->delete($DATA, ...)" }
+        - { pattern: "$HTTPC->head($DATA, ...)" }
+        - { pattern: "new Client([..., 'base_uri' => $DATA, ...])" }
+        - { pattern: "new \\GuzzleHttp\\Client([..., 'base_uri' => $DATA, ...])" }
+        # A Guzzle client constructed in the same expression (bare $client is not gated).
+        - { pattern: "(new \\GuzzleHttp\\Client(...))->$GZM($DATA, ...)" }
+        - { pattern: "(new GuzzleHttp\\Client(...))->$GZM($DATA, ...)" }
+        - { pattern: "(new \\GuzzleHttp\\Client(...))->request($HTTPM, $DATA, ...)" }
+        - { pattern: "(new GuzzleHttp\\Client(...))->request($HTTPM, $DATA, ...)" }
+        # Laravel Http facade.
+        - { pattern: "Http::get($DATA, ...)" }
+        - { pattern: "Http::post($DATA, ...)" }
+        - { pattern: "Http::put($DATA, ...)" }
+        - { pattern: "Http::patch($DATA, ...)" }
+        - { pattern: "Http::delete($DATA, ...)" }
+        - { pattern: "Http::head($DATA, ...)" }
+        - { pattern: "Http::send($HTTPM, $DATA, ...)" }
+    constraints:
+      # Unambiguous HTTP-client names only: bare $client / $http also name Predis,
+      # cache and SDK clients (limit: a Guzzle client held in $client is a FN).
+      - { metavar: HTTPC, matches: '^\$(this->)?(guzzle|guzzleClient|httpClient)$' }
+      - { metavar: GZM, matches: '^(get|post|put|patch|delete|head)$' }
+  - id: php.weak-hash-sha1
+    severity: medium
+    languages: [php]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: sha1() is cryptographically broken for security purposes
+    pattern-either:
+      - { pattern: "sha1($X)" }
+      # Phase 4 depth: the hash extension with 'sha1'. sha1_file() / hash_file()
+      # are not matched: they hash a file's contents by construction.
+      - { pattern: "hash($HALG, ...)" }
+      - { pattern: "hash_init($HALG, ...)" }
+    constraints:
+      - { metavar: HALG, matches: '^["''][Ss][Hh][Aa]-?1["'']$' }
+  - id: php.path-traversal
+    severity: high
+    languages: [php]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: User-controlled data selects a filesystem path (path traversal)
+    fix: Reduce the name to its final component (basename) and resolve it under a fixed directory; never pass request data as a path.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "file_get_contents($DATA, ...)" }
+        - { pattern: "readfile($DATA, ...)" }
+        - { pattern: "file($DATA, ...)" }
+        - { pattern: "fopen($DATA, ...)" }
+        - { pattern: "unlink($DATA, ...)" }
+        - { pattern: "highlight_file($DATA, ...)" }
+        - { pattern: "show_source($DATA, ...)" }
+        # Phase 3: Laravel Storage facade / response()->download, Symfony
+        # BinaryFileResponse / AbstractController::file, SplFileObject / SplFileInfo.
+        - { pattern: "Storage::get($DATA, ...)" }
+        - { pattern: "Storage::download($DATA, ...)" }
+        - { pattern: "response()->download($DATA, ...)" }
+        - { pattern: "new BinaryFileResponse($DATA, ...)" }
+        - { pattern: "$this->file($DATA, ...)" }
+        - { pattern: "new SplFileObject($DATA, ...)" }
+        - { pattern: "new SplFileInfo($DATA, ...)" }
+      sanitizers:
+        - { pattern: "basename($X, ...)" }
+  - id: php.file-write
+    severity: high
+    languages: [php]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: User-controlled data selects the path of a file write
+    fix: Choose write destinations server-side; reduce any user-supplied name to its basename under a fixed directory.
+    taint:
+      sources:
+        # Phase 3: the client-supplied upload name (Laravel / Symfony UploadedFile).
+        - { pattern: "$F->getClientOriginalName()" }
+      sinks:
+        - { pattern: "file_put_contents($DATA, ...)" }
+        - { pattern: "move_uploaded_file($T, $DATA)" }
+        - { pattern: "copy($S, $DATA, ...)" }
+        - { pattern: "rename($S, $DATA, ...)" }
+        - { pattern: "mkdir($DATA, ...)" }
+        # Phase 3: Laravel Storage::put, UploadedFile::storeAs / move (Laravel and Symfony).
+        - { pattern: "Storage::put($DATA, ...)" }
+        - { pattern: "$F->storeAs($D, $DATA, ...)" }
+        - { pattern: "$F->move($D, $DATA)" }
+      sanitizers:
+        - { pattern: "basename($X, ...)" }
+  - id: php.xss
+    severity: high
+    languages: [php]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTML response without encoding (XSS)
+    fix: HTML-encode user data for its output context, or render it through an auto-escaping template.
+    constraints:
+      # setContent is a generic method name: only a response-named receiver.
+      - { metavar: XSSRESP, matches: '^\$(this->)?(response|resp|res)$' }
+      # A string-shaped Laravel response body: a string literal / heredoc, a concatenation,
+      # a request field, an html-named variable or a string function result (never an array).
+      - { metavar: XSSRB, matches: '^(?!\[|array\s*\()([''"]|<<<|[\s\S]*[\w)''"\]]\s*\.\s*[\w$(''"]|\$\w*[Hh]tml\w*$|\$(this->)?request->(input|get|query|post)\(|\$_(GET|POST|REQUEST|COOKIE|SERVER)\[|(sprintf|vsprintf|implode|str_replace|nl2br|trim)\()' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "echo $DATA" }
+        - { pattern: "printf($DATA, ...)" }
+        # Phase 2 depth. `print` is print_intrinsic: only the statement form compiles.
+        - { pattern: "print $DATA;" }
+        # Laravel response($html) is text/html; an array argument is serialized as JSON,
+        # so only a string-shaped body ($XSSRB, whole match is the taint slot: one clause
+        # per arity so the match stays body + status + headers) is a sink. Limit: a string
+        # body in a variable not named like html (`response($page)`) is a FN, and a tainted
+        # status / header argument next to a string-shaped body would also report.
+        - { pattern: "response($XSSRB)" }
+        - { pattern: "response($XSSRB, $XSSST)" }
+        - { pattern: "response($XSSRB, $XSSST, $XSSHD)" }
+        # Symfony HttpFoundation Response body (not with an explicit JSON Content-Type).
+        - { pattern: "new Response($DATA, ...)", pattern-not: "new Response($X, $S, [..., 'Content-Type' => 'application/json', ...])" }
+        - { pattern: "$XSSRESP->setContent($DATA)" }
+      sanitizers:
+        # JSON-encoded output is a JSON body, not HTML markup.
+        - { pattern: "json_encode($X, ...)" }
+        - { pattern: "htmlspecialchars($X, ...)" }
+        - { pattern: "htmlentities($X, ...)" }
+        - { pattern: "strip_tags($X, ...)" }
+        - { pattern: "e($X)" }
+  - id: php.template-injection
+    severity: critical
+    languages: [php]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a server-side template (template injection)
+    fix: Never build template TEXT from user input; pass user data only as template variables.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$TWIG->createTemplate($DATA, ...)" }
+        - { pattern: "$SMARTY->fetch($DATA, ...)" }
+        # Phase 1 depth: Laravel Blade string templates.
+        - { pattern: "Blade::render($DATA, ...)" }
+        - { pattern: "Blade::compileString($DATA, ...)" }
+  - id: php.ldap-injection
+    severity: high
+    languages: [php]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: User-controlled data is built into an LDAP search filter (LDAP injection)
+    fix: Escape filter values with the library's LDAP filter encoder before building the filter.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "ldap_search($C, $B, $DATA, ...)" }
+        - { pattern: "ldap_list($C, $B, $DATA, ...)" }
+        - { pattern: "ldap_read($C, $B, $DATA, ...)" }
+        # Phase 1 depth: Symfony Ldap query(baseDn, filter).
+        - { pattern: "$LDAP->query($B, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "ldap_escape($X, ...)" }
+        - { pattern: "$LDAP->escape($X, ...)" }
+  - id: php.xpath-injection
+    severity: high
+    languages: [php]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: User-controlled data is built into an XPath expression (XPath injection)
+    fix: Use XPath variables / parameterized expressions; never concatenate user input into the expression text.
+    # Receiver named like a DOMXPath ($xpath / $xp): mysqli/PDO ->query is SQL, not XPath.
+    constraints:
+      - { metavar: XP, matches: "^\\$x(path|p|Path)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$XP->query($DATA, ...)" }
+        - { pattern: "$XP->evaluate($DATA, ...)" }
+        # Phase 1 depth: SimpleXMLElement::xpath (a name no SQL API uses).
+        - { pattern: "$SX->xpath($DATA, ...)" }
+  - id: php.nosql-injection
+    severity: high
+    languages: [php]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data reaches a NoSQL query object (operator injection)
+    fix: Coerce query values to the expected scalar type (String/Number) and reject objects; never pass request bodies as filters.
+    # PHP request parameters can be ARRAYS (user[$ne]=1), so any request value inside a filter can become an operator.
+    constraints:
+      - { metavar: COL, matches: "([Cc]ollection|[Cc]oll|[Mm]ongo)" }
+      # executeQuery is also Doctrine DBAL's (sql, params): only a bare variable / property
+      # named like a MongoDB driver manager (not $entityManager, not ->getConnection()).
+      - { metavar: MGR, matches: "^\\$(this->)?(manager|mgr|mongo\\w*|\\w*[Mm]ongo\\w*|\\w*[Dd]river[Mm]anager)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$COL->find($DATA, ...)" }
+        - { pattern: "$COL->findOne($DATA, ...)" }
+        - { pattern: "$COL->updateOne($DATA, ...)" }
+        - { pattern: "$COL->deleteMany($DATA, ...)" }
+        # Phase 1 depth: ext-mongodb driver (the filter is the Query's first argument).
+        - { pattern: 'new MongoDB\Driver\Query($DATA, ...)' }
+        - { pattern: 'new \MongoDB\Driver\Query($DATA, ...)' }
+        - { pattern: "$MGR->executeQuery($NS, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "strval($X)" }
+  - id: php.header-injection
+    severity: medium
+    languages: [php]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTTP response header (response splitting if the runtime does not reject CR/LF)
+    fix: Validate header values against the expected format and strip CR/LF; prefer framework APIs that encode values.
+    # header() takes 'Name: value'; ACAO is php.cors-reflection's.
+    constraints:
+      # A Location header is php.open-redirect's finding (one report per line, not two).
+      - { metavar: H, matches: "^(?!.*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin)(?![\"']\\s*[Ll]ocation\\s*:)" }
+      # (name, value) header APIs: ACAO stays CORS territory, as for header().
+      - { metavar: HN, matches: "^(?![\"']\\s*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin[\"'])" }
+      # ->header() / ->withHeaders() are also HTTP-client (outgoing request) names:
+      # only a response receiver (response(...)..., $response).
+      - { metavar: RESP, matches: "^(response\\(|\\$response\\b)" }
+      # A request's HeaderBag ($request, $this->request, $event->getRequest(), ...) is incoming data.
+      - { metavar: R, matches: "^(?!\\$req$)(?!.*[Rr]equest)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "header($H, ...)" }
+        # Phase 1 depth: Symfony HeaderBag on a Response.
+        # A Request's HeaderBag is incoming data, not a response header.
+        - { pattern: "$R->headers->set($HN, $DATA, ...)" }
+        # Phase 1 depth: Laravel response()->header() / ->withHeaders([...]).
+        - { pattern: "$RESP->header($HN, $DATA, ...)" }
+        - { pattern: "$RESP->withHeaders($DATA)" }
+  - id: php.host-header-injection
+    severity: high
+    languages: [php]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: The request's Host header is used to build a link sent out-of-band (host header poisoning, e.g. password-reset links)
+    fix: Build absolute URLs from a configured base URL, never from the Host / X-Forwarded-Host header.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$_SERVER['HTTP_HOST']" }
+        - { pattern: "$_SERVER['HTTP_X_FORWARDED_HOST']" }
+        - { pattern: "$_SERVER['SERVER_NAME']" }
+        # Phase 2 depth: Symfony / Laravel Request host accessors (request-named receivers only:
+        # getHost() is also a URL-object method).
+        - { pattern: "$request->getHost()" }
+        - { pattern: "$request->getHttpHost()" }
+        - { pattern: "$request->getSchemeAndHttpHost()" }
+        - { pattern: "$this->request->getHost()" }
+        - { pattern: "$this->request->getHttpHost()" }
+        - { pattern: "$this->request->getSchemeAndHttpHost()" }
+        - { pattern: "request()->getHost()" }
+        - { pattern: "request()->getHttpHost()" }
+        - { pattern: "request()->getSchemeAndHttpHost()" }
+      sinks:
+        - { pattern: "mail($TO, $S, $DATA, ...)" }
+        # Phase 2 depth: PHPMailer.
+        - { pattern: "$MAILER->Body = $DATA" }
+        - { pattern: "$MAILER->AltBody = $DATA" }
+        - { pattern: "$MAILER->msgHTML($DATA, ...)" }
+        # Symfony Mailer Email body (html/text are generic names: receiver-gated).
+        - { pattern: "$MIMEMAIL->html($DATA, ...)" }
+        - { pattern: "$MIMEMAIL->text($DATA, ...)" }
+        # Laravel Mail.
+        - { pattern: "Mail::raw($DATA, ...)" }
+        - { pattern: "Mail::html($DATA, ...)" }
+        - { pattern: "Mail::send($MAILVIEW, $DATA, ...)" }
+        - { pattern: "Mail::to($MAILTO)->send($DATA)" }
+        - { pattern: "Mail::to($MAILTO)->queue($DATA)" }
+    constraints:
+      # Body / AltBody are ordinary property names: only a PHPMailer-named receiver.
+      - { metavar: MAILER, matches: '^\$(this->)?(mail|mailer|phpmailer|phpMailer|m|email|message)$' }
+      - { metavar: MIMEMAIL, matches: '^(\$(this->)?(email|message|mail)|\(new \\?(Symfony\\Component\\Mime\\)?(Templated)?Email\(\)\)[\s\S]*)$' }
+  - id: php.open-redirect
+    severity: medium
+    languages: [php]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: User-controlled value selects a redirect target (open redirect)
+    fix: Redirect only to relative paths or an allowlist of known hosts.
+    # header('Location: ' . $x) is ALSO a php.header-injection sink.
+    constraints:
+      - { metavar: LOC, matches: "[Ll]ocation" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "header($LOC, ...)" }
+        - { pattern: "redirect($DATA, ...)" }
+        - { pattern: "Redirect::to($DATA, ...)" }
+        - { pattern: "Redirect::away($DATA, ...)" }
+        # Phase 2 depth: Symfony. Only `$this->redirect()` (AbstractController), not any receiver.
+        - { pattern: "new RedirectResponse($DATA, ...)" }
+        - { pattern: "$this->redirect($DATA, ...)" }
+  - id: php.cors-reflection
+    severity: high
+    languages: [php]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)
+    fix: Compare the Origin against an allowlist and emit only allowlisted values.
+    inherit-sources: false
+    constraints:
+      - { metavar: H, matches: "[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin" }
+    taint:
+      sources:
+        - { pattern: "$_SERVER['HTTP_ORIGIN']" }
+        # Phase 2 depth: Symfony HeaderBag / Laravel Request::header().
+        - { pattern: "$ORIGREQ->headers->get('Origin', ...)" }
+        - { pattern: "$ORIGREQ->headers->get('origin', ...)" }
+        - { pattern: "$ORIGREQ->headers->get(\"Origin\", ...)" }
+        - { pattern: "$ORIGREQ->headers->get(\"origin\", ...)" }
+        - { pattern: "$ORIGREQ->header('Origin', ...)" }
+        - { pattern: "$ORIGREQ->header('origin', ...)" }
+        - { pattern: "$ORIGREQ->header(\"Origin\", ...)" }
+        - { pattern: "$ORIGREQ->header(\"origin\", ...)" }
+      sinks:
+        - { pattern: "header($H, ...)" }
+        # Phase 2 depth: Symfony ResponseHeaderBag / Laravel Response::header().
+        - { pattern: "$CORSRESP->headers->set($H, $DATA, ...)" }
+        - { pattern: "$CORSRESP->header($H, $DATA, ...)" }
+  - id: php.deserialization
+    severity: critical
+    languages: [php]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: Untrusted data is deserialized by an object-instantiating deserializer
+    fix: Deserialize untrusted input only with data-only formats (JSON) or type-restricted safe loaders.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "unserialize($DATA, ...)" }
+        # Phase 3: igbinary.
+        - { pattern: "igbinary_unserialize($DATA, ...)" }
+        # Phase 3: a request-built phar:// path deserializes the archive's
+        # metadata in any filesystem function. No $DATA: the whole call must be
+        # tainted; $PHAR (constrained below, sinks only) must spell the wrapper.
+        - { pattern: "file_exists($PHAR)" }
+        - { pattern: "is_file($PHAR)" }
+        - { pattern: "is_dir($PHAR)" }
+        - { pattern: "filesize($PHAR)" }
+        - { pattern: "fopen($PHAR, ...)" }
+        - { pattern: "file_get_contents($PHAR, ...)" }
+    constraints:
+      - { metavar: PHAR, matches: "^[\"']phar://" }
+  - id: php.xxe
+    severity: high
+    languages: [php]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: Untrusted XML is parsed with external-entity substitution enabled (XXE)
+    fix: Parse untrusted XML with entity substitution and DTD loading disabled (defusedxml / default libxml flags).
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "simplexml_load_string($DATA, $C, LIBXML_NOENT, ...)" }
+        - { pattern: "simplexml_load_file($DATA, $C, LIBXML_NOENT, ...)" }
+        - { pattern: "$DOM->loadXML($DATA, LIBXML_NOENT, ...)" }
+  - id: php.unsafe-reflection
+    severity: high
+    languages: [php]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: Untrusted data selects a class, method or function to invoke (unsafe reflection)
+    fix: Map user input to an allowlist of handlers; never resolve classes/methods by user-supplied name.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "call_user_func($DATA, ...)" }
+        - { pattern: "call_user_func_array($DATA, ...)" }
+        # Phase 3: Reflection API with a request-chosen class / method / function name.
+        - { pattern: "new ReflectionClass($DATA)" }
+        - { pattern: "new ReflectionMethod($DATA, ...)" }
+        - { pattern: "new ReflectionMethod($C, $DATA)" }
+        - { pattern: "new ReflectionFunction($DATA)" }
+        # Phase 3: dynamic new, variable functions, variable methods. The class /
+        # callee / method name is the data; the constraint keeps a literal name
+        # (new Report(...), trim(...), $o->render(...)) out.
+        - { pattern: "new $DATA(...)" }
+        - { pattern: "$DATA(...)" }
+        - { pattern: "$O->$DATA(...)" }
+    constraints:
+      - { metavar: DATA, matches: '^(?![A-Za-z_\\][A-Za-z0-9_\\]*$)' }
+    # Fix pass: an in_array allow-list check on the same name in the function guards
+    # every sink (syntax only: the branch it guards is not checked). A dispatch-map
+    # lookup ($handlers[$name] ?? 'default') is not recognised and still reports.
+    function-not-contains:
+      - "in_array($DATA, ...)"
+  - id: php.regex-injection
+    severity: medium
+    languages: [php]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a regular expression (ReDoS / regex injection)
+    fix: Escape user input before embedding it in a pattern (Pattern.quote / re.escape / QuoteMeta).
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "preg_match($DATA, ...)" }
+        - { pattern: "preg_match_all($DATA, ...)" }
+        - { pattern: "preg_replace($DATA, ...)" }
+        - { pattern: "preg_split($DATA, ...)" }
+        # Phase 1 depth: multibyte (Oniguruma) ereg functions.
+        - { pattern: "mb_ereg($DATA, ...)" }
+        - { pattern: "mb_eregi($DATA, ...)" }
+        - { pattern: "mb_ereg_replace($DATA, ...)" }
+        - { pattern: "mb_eregi_replace($DATA, ...)" }
+        - { pattern: "mb_ereg_match($DATA, ...)" }
+        - { pattern: "mb_split($DATA, ...)" }
+      sanitizers:
+        - { pattern: "preg_quote($X, ...)" }
+  - id: php.tainted-allocation
+    severity: medium
+    languages: [php]
+    cwe: CWE-770
+    owasp: "A04:2021"
+    message: User-controlled size drives a memory allocation or repetition (resource exhaustion)
+    fix: Clamp user-supplied sizes to a fixed maximum before allocating.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "str_repeat($S, $DATA)" }
+        - { pattern: "array_fill($I, $DATA, $V)" }
+        - { pattern: "str_pad($S, $DATA, ...)" }
+        # Depth phase 5: range() materializes every element up to the bound.
+        - { pattern: "range($S, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "min($X, ...)" }
+  - id: php.sensitive-log
+    severity: low
+    languages: [php]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, SSN, card number) is written to a log (privacy violation)"
+    fix: Never log passwords, tokens or secrets; log only non-sensitive identifiers.
+    inherit-sources: false
+    constraints:
+      - { metavar: LOG, matches: "[Ll]og" }
+      - { metavar: LV, matches: "^(debug|info|notice|warning|error|critical|alert|emergency)$" }
+    taint:
+      # A secret field taints its object, not the object's other fields (Plan 13).
+      field-reads-clean: true
+      sources:
+        - { pattern: "$_POST['password']" }
+        - { pattern: "$_GET['password']" }
+        - { pattern: "$_REQUEST['password']" }
+        - { pattern: "$_POST['passwd']" }
+        - { pattern: "$_GET['passwd']" }
+        - { pattern: "$_REQUEST['passwd']" }
+        - { pattern: "$_POST['pwd']" }
+        - { pattern: "$_GET['pwd']" }
+        - { pattern: "$_REQUEST['pwd']" }
+        - { pattern: "$_POST['pass']" }
+        - { pattern: "$_GET['pass']" }
+        - { pattern: "$_REQUEST['pass']" }
+        - { pattern: "$_POST['secret']" }
+        - { pattern: "$_GET['secret']" }
+        - { pattern: "$_REQUEST['secret']" }
+        - { pattern: "$_POST['token']" }
+        - { pattern: "$_GET['token']" }
+        - { pattern: "$_REQUEST['token']" }
+        - { pattern: "$_POST['apiKey']" }
+        - { pattern: "$_GET['apiKey']" }
+        - { pattern: "$_REQUEST['apiKey']" }
+        - { pattern: "$_POST['api_key']" }
+        - { pattern: "$_GET['api_key']" }
+        - { pattern: "$_REQUEST['api_key']" }
+        - { pattern: "$_POST['creditCard']" }
+        - { pattern: "$_GET['creditCard']" }
+        - { pattern: "$_REQUEST['creditCard']" }
+        - { pattern: "$_POST['ssn']" }
+        - { pattern: "$_GET['ssn']" }
+        - { pattern: "$_REQUEST['ssn']" }
+        - { pattern: "$_POST['cvv']" }
+        - { pattern: "$_GET['cvv']" }
+        - { pattern: "$_REQUEST['cvv']" }
+        # Plan 12: property / getter reads NAMED like a secret or personal identifier (heuristic).
+        - { pattern: '$X->password' }
+        - { pattern: '$X[''password'']' }
+        - { pattern: '$X->ssn' }
+        - { pattern: '$X->token' }
+        - { pattern: '$X->secret' }
+        - { pattern: '$X->api_key' }
+      sinks:
+        - { pattern: "error_log(...)" }
+        - { pattern: "syslog($P, ...)" }
+        - { pattern: 'Log::$LV(...)' }
+        - { pattern: '$LOG->$LV(...)' }
+      sanitizers:
+        # Masked / redacted / hashed before logging.
+        - { pattern: 'mask($X)' }
+        - { pattern: 'redact($X)' }
+        - { pattern: 'password_hash(...)' }
+        - { pattern: 'hash(''sha256'', ...)' }
+        - { pattern: 'Hash::make(...)' }
+  - id: php.stacktrace-exposure
+    severity: low
+    languages: [php]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: An exception's stack trace / error detail is sent back to the client
+    fix: Log the detail server-side and return a generic error message.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$E->getTraceAsString()" }
+        # Phase 2 depth: the structured trace (serialized by JSON responses).
+        - { pattern: "$E->getTrace()" }
+      sinks:
+        - { pattern: "echo $DATA" }
+        - { pattern: "printf($DATA, ...)" }
+        - { pattern: "print_r($DATA, ...)" }
+        - { pattern: "var_dump(...)" }
+        # Phase 2 depth: Laravel JSON response; Symfony Response / JsonResponse.
+        - { pattern: "response()->json($DATA, ...)" }
+        - { pattern: "new Response($DATA, ...)" }
+        - { pattern: "new JsonResponse($DATA, ...)" }
+  - id: php.weak-cipher
+    severity: high
+    languages: [php]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher / mode (DES, 3DES, RC2, RC4, Blowfish, ECB), or the removed mcrypt API"
+    fix: "Use openssl_encrypt with 'aes-256-gcm' (or sodium_crypto_secretbox)."
+    pattern-either:
+      - { pattern: "openssl_encrypt($D, $A, ...)" }
+      - { pattern: "openssl_decrypt($D, $A, ...)" }
+      - { pattern: "mcrypt_encrypt(...)" }
+      - { pattern: "mcrypt_decrypt(...)" }
+      # Phase 4 depth: phpseclib (v1 Crypt_*, v2 phpseclib\Crypt, v3 phpseclib3\Crypt)
+      # broken ciphers, and ECB mode via the constructor or setMode.
+      - { pattern: "new $PSWEAK(...)" }
+      - { pattern: "new $PSAES($PSECB, ...)" }
+      - { pattern: "$PSC->setMode($PSECB)" }
+    constraints:
+      - { metavar: A, matches: '^["'']([Dd][Ee][Ss]|[Rr][Cc][24]|[Bb][Ff]|[Bb]lowfish|[Cc][Aa][Ss][Tt]|[^"'']*-[Ee][Cc][Bb]["''])' }
+      - { metavar: PSWEAK, matches: '^(\\?phpseclib3?\\Crypt\\)?(DES|TripleDES|RC2|RC4|Blowfish)$|^Crypt_(DES|TripleDES|RC2|RC4|Blowfish)$' }
+      - { metavar: PSAES, matches: '^(\\?phpseclib3?\\Crypt\\)?(AES|Rijndael|Twofish|DES|TripleDES|RC2|Blowfish)$' }
+      - { metavar: PSECB, matches: '^["''][Ee][Cc][Bb]["'']$' }
+  - id: php.static-iv
+    severity: medium
+    languages: [php]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector is a constant literal"
+    fix: "Generate a fresh IV per message with random_bytes(openssl_cipher_iv_length(...))."
+    pattern-either:
+      - { pattern: "openssl_encrypt($D, $A, $K, $O, $IV, ...)" }
+      - { pattern: "openssl_decrypt($D, $A, $K, $O, $IV, ...)" }
+      # Phase 4 depth: phpseclib Crypt objects (setIV is phpseclib-specific).
+      - { pattern: "$C->setIV($IV)" }
+    constraints:
+      - { metavar: IV, matches: '^(["'']|str_repeat\()' }
+  - id: php.hardcoded-crypto-key
+    severity: high
+    languages: [php]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key or signing secret is hard-coded in source"
+    fix: "Load keys and secrets from a secret manager or the environment; never embed them in code."
+    pattern-either:
+      - { pattern: "openssl_encrypt($D, $A, $KEY, ...)" }
+      - { pattern: "openssl_decrypt($D, $A, $KEY, ...)" }
+      - { pattern: "hash_hmac($A, $D, $KEY, ...)" }
+      # Phase 4 depth: firebase/php-jwt signing key and Key object (the second
+      # argument must be a JWA algorithm name, so an unrelated Key class stays clean).
+      - { pattern: "JWT::encode($P, $KEY, ...)" }
+      - { pattern: "\\Firebase\\JWT\\JWT::encode($P, $KEY, ...)" }
+      - { pattern: "new $JWTKEY($KEY, $JALG)" }
+      # Phase 4 depth: libsodium symmetric primitives (the key is the last argument).
+      - { pattern: "sodium_crypto_secretbox($M, $N, $KEY)" }
+      - { pattern: "sodium_crypto_secretbox_open($M, $N, $KEY)" }
+      - { pattern: "sodium_crypto_auth($M, $KEY)" }
+      - { pattern: "$SODIUMAEAD($M, $AD, $N, $KEY)" }
+    constraints:
+      - { metavar: KEY, matches: '^["'']' }
+      - { metavar: JWTKEY, matches: '^(\\?Firebase\\JWT\\)?Key$' }
+      # HMAC algorithms only: an asymmetric (RS/ES/PS/EdDSA) key given as a
+      # literal is a public verification key, not a secret.
+      - { metavar: JALG, matches: '^["'']HS(256|384|512)["'']$' }
+      - { metavar: SODIUMAEAD, matches: '^sodium_crypto_aead_[a-z0-9_]+_(encrypt|decrypt)$' }
+  - id: php.insecure-random
+    severity: medium
+    languages: [php]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator produces a security-sensitive value (token, secret, key, session, OTP)"
+    fix: "Use random_bytes / random_int for security-sensitive values."
+    pattern-either:
+      - { pattern: "mt_rand(...)" }
+      - { pattern: "rand(...)" }
+      - { pattern: "uniqid(...)" }
+      - { pattern: "lcg_value()" }
+      - { pattern: "str_shuffle(...)" }
+    in-function: '([Tt]oken|TOKEN|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|([Oo]tp|OTP)([A-Z_0-9]|$)|[Ss]ession_?([Ii]d|ID|[Tt]oken|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Tt]oken|[Cc]ode|[Pp]ass|[Ll]ink|[Kk]ey)|[Cc]aptcha|[Vv]erif(y|ication)_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)'
+  - id: php.cert-validation-disabled
+    severity: high
+    languages: [php]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or hostname validation is disabled: any man-in-the-middle is accepted"
+    fix: "Keep validation on; to trust a private CA, add it to the trust store / CA bundle instead."
+    pattern-either:
+      - { pattern: "curl_setopt($C, CURLOPT_SSL_VERIFYPEER, $OFF)" }
+      - { pattern: "curl_setopt($C, CURLOPT_SSL_VERIFYHOST, $OFF)" }
+      - { pattern: "[..., 'verify' => false, ...]" }
+      - { pattern: "[..., 'verify_peer' => false, ...]" }
+      - { pattern: "[..., \"verify_peer\" => false, ...]" }
+      - { pattern: "[..., 'verify_peer_name' => false, ...]" }
+      # Phase 4 depth: Laravel Http client (withOptions(['verify' => false]) is the array entry above).
+      - { pattern: "Http::withoutVerifying()" }
+      - { pattern: "$PR->withoutVerifying()" }
+    constraints:
+      - { metavar: OFF, matches: '^([Ff][Aa][Ll][Ss][Ee]|0)$' }
+  - id: php.weak-tls-version
+    severity: high
+    languages: [php]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Obsolete SSL/TLS protocol version (SSLv2/v3, TLS 1.0/1.1) is enabled"
+    fix: "Require TLS 1.2 or newer."
+    pattern-either:
+      - { pattern: "curl_setopt($C, CURLOPT_SSLVERSION, $V)" }
+      - { pattern: "stream_socket_enable_crypto($S, $E, $V, ...)" }
+      # Phase 4 depth: the ssl stream context crypto_method option (an OR-ed mask that
+      # still enables an obsolete version is reported too).
+      - { pattern: "[..., 'crypto_method' => $CRM, ...]" }
+      - { pattern: "[..., \"crypto_method\" => $CRM, ...]" }
+      - { pattern: "stream_context_set_option($CTX, $SSLW, $CRMK, $CRM)" }
+    constraints:
+      - { metavar: V, matches: '^(STREAM_CRYPTO_METHOD_(SSLv2|SSLv3|SSLv23|TLSv1_0|TLSv1_1)_(CLIENT|SERVER)|CURL_SSLVERSION_(SSLv[23]|TLSv1(_[01])?)|[123])$' }
+      - { metavar: CRMK, matches: '^["'']crypto_method["'']$' }
+      - { metavar: CRM, matches: '(^|\|\s*)STREAM_CRYPTO_METHOD_(SSLv2|SSLv3|SSLv23|TLSv1_0|TLSv1_1)_(CLIENT|SERVER)\b' }
+  - id: php.cleartext-http
+    severity: low
+    languages: [php]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Request to a literal cleartext http:// URL (not loopback): traffic can be read or altered in transit"
+    fix: "Use https:// (and keep certificate validation on)."
+    pattern-either:
+      - { pattern: "file_get_contents($URL, ...)" }
+      - { pattern: "curl_init($URL)" }
+      - { pattern: "curl_setopt($C, CURLOPT_URL, $URL)" }
+      - { pattern: "fopen($URL, ...)" }
+      # Phase 4 depth: Guzzle (receiver-gated like php.ssrf: bare $client / $http also
+      # name cache and SDK clients), a Guzzle client built in the same expression, and base_uri.
+      - { pattern: "$HTTPC->$GZM($URL, ...)" }
+      - { pattern: "$HTTPC->request($HTTPM, $URL, ...)" }
+      - { pattern: "(new \\GuzzleHttp\\Client(...))->$GZM($URL, ...)" }
+      - { pattern: "(new GuzzleHttp\\Client(...))->$GZM($URL, ...)" }
+      - { pattern: "new Client([..., 'base_uri' => $URL, ...])" }
+      - { pattern: "new \\GuzzleHttp\\Client([..., 'base_uri' => $URL, ...])" }
+      # Laravel Http facade.
+      - { pattern: "Http::$GZM($URL, ...)" }
+      - { pattern: "Http::send($HTTPM, $URL, ...)" }
+    constraints:
+      - { metavar: HTTPC, matches: '^\$(this->)?(guzzle|guzzleClient|httpClient)$' }
+      - { metavar: GZM, matches: '^(get|post|put|patch|delete|head|getAsync|postAsync|putAsync|patchAsync|deleteAsync|headAsync)$' }
+      # Not loopback, and not the link-local cloud metadata endpoint (AWS / Azure,
+      # GCP) or the Android emulator's host alias 10.0.2.2: plain http by design.
+      - { metavar: URL, matches: '^[@bB]?["''`]http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"''`]|$))' }
+  - id: php.grpc-insecure
+    severity: medium
+    languages: [php]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server without transport security (plaintext)"
+    fix: "Use TLS channel/server credentials (and mTLS between services)."
+    pattern: "$C::createInsecure()"
+    constraints:
+      - { metavar: C, matches: 'ChannelCredentials$' }
+  - id: php.insecure-cookie
+    severity: medium
+    languages: [php]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is created without HttpOnly or Secure (explicitly off, or left at an insecure default)"
+    fix: "Set Secure and HttpOnly (and SameSite) on session and auth cookies."
+    pattern-either:
+      - { pattern: "setcookie($N, $V, $E, $P, $D, false, ...)" }
+      - { pattern: "setcookie($N, $V, $E, $P, $D, $S, false)" }
+      - { pattern: "ini_set($K, $OFF)" }
+      # Plan 12: flag NOT set at all (the framework default is not HttpOnly).
+      - { pattern: 'setcookie($N, $V)' }
+      - { pattern: 'setcookie($N, $V, $E)', pattern-not: 'setcookie($N, $V, [...])' }
+      - { pattern: 'setcookie($N, $V, $E, $P)' }
+      - { pattern: 'setcookie($N, $V, $E, $P, $D)' }
+      - { pattern: 'setcookie($N, $V, $E, $P, $D, $S)' }
+      - { pattern: 'setcookie($N, $V, [...])', pattern-not: 'setcookie($N, $V, [..., ''httponly'' => $H, ...])' }
+      # Phase 4 depth: Laravel cookie() helper / Cookie facade (secure, httpOnly are the
+      # 6th / 7th arguments; only an explicit false is reported — the defaults follow config).
+      - { pattern: "cookie($N, $V, $E, $P, $D, false, ...)" }
+      - { pattern: "cookie($N, $V, $E, $P, $D, $S, false, ...)" }
+      - { pattern: "Cookie::make($N, $V, $E, $P, $D, false, ...)" }
+      - { pattern: "Cookie::make($N, $V, $E, $P, $D, $S, false, ...)" }
+      - { pattern: "Cookie::queue($N, $V, $E, $P, $D, false, ...)" }
+      - { pattern: "Cookie::queue($N, $V, $E, $P, $D, $S, false, ...)" }
+      # Laravel config/session.php: an array that also holds the session-only
+      # 'expire_on_close' key (an SMTP / mailer 'secure' => false stays clean).
+      - { pattern: "[..., 'expire_on_close' => $EOC, ..., 'secure' => false, ...]" }
+      - { pattern: "[..., 'expire_on_close' => $EOC, ..., 'http_only' => false, ...]" }
+      # Symfony HttpFoundation Cookie: withSecure / withHttpOnly(false), and the
+      # constructor / Cookie::create (secure, httpOnly are the 6th / 7th arguments).
+      - { pattern: "$CK->withSecure(false)" }
+      - { pattern: "$CK->withHttpOnly(false)" }
+      - { pattern: "new Cookie($N, $V, $E, $P, $D, false, ...)" }
+      - { pattern: "new Cookie($N, $V, $E, $P, $D, $S, false, ...)" }
+      - { pattern: "Cookie::create($N, $V, $E, $P, $D, false, ...)" }
+      - { pattern: "Cookie::create($N, $V, $E, $P, $D, $S, false, ...)" }
+      # session_set_cookie_params: options array or positional (lifetime, path, domain, secure, httponly).
+      - { pattern: "session_set_cookie_params([..., 'secure' => false, ...])" }
+      - { pattern: "session_set_cookie_params([..., 'httponly' => false, ...])" }
+      - { pattern: "session_set_cookie_params($L, $P, $D, false, ...)" }
+      - { pattern: "session_set_cookie_params($L, $P, $D, $S, false)" }
+    constraints:
+      - { metavar: K, matches: '^["'']session\.cookie_(secure|httponly)["'']$' }
+      - { metavar: OFF, matches: '^(["''](0|[Oo]ff|[Ff]alse|)["'']|false|FALSE|0)$' }
+      # An empty value is a deletion: it carries no secret (final review I5).
+      - { metavar: V, matches: '^(?!""$|''''$)' }
+  - id: php.cors-permissive
+    severity: medium
+    languages: [php]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin (wildcard or reflected), possibly with credentials"
+    fix: "Allow-list the exact origins that may call the API; never combine a wildcard/reflected origin with credentials."
+    pattern-either:
+      - { pattern: "header($HDR, ...)" }
+      # Phase 2 depth: Symfony ResponseHeaderBag (name and value are separate arguments).
+      - { pattern: "$R->headers->set($ACAO, $STAR, ...)" }
+      # Laravel config/cors.php.
+      - { pattern: "[..., 'allowed_origins' => [..., '*', ...], ...]" }
+      - { pattern: "[..., \"allowed_origins\" => [..., \"*\", ...], ...]" }
+    constraints:
+      - { metavar: HDR, matches: '^["''][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin:\s*\*' }
+      - { metavar: ACAO, matches: '^["''][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin["'']$' }
+      - { metavar: STAR, matches: '^["'']\*["'']$' }
+  - id: php.csrf-disabled
+    severity: high
+    languages: [php]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "CSRF protection is disabled"
+    fix: "Keep CSRF protection on for state-changing, cookie-authenticated endpoints."
+    pattern-either:
+      - { pattern: "[..., 'csrf_protection' => false, ...]" }
+      - { pattern: "[..., \"csrf_protection\" => false, ...]" }
+      # Phase 2 depth: Laravel VerifyCsrfToken / ValidateCsrfToken exempting everything or removed from a route.
+      - { pattern: "protected $except = [..., '*', ...];" }
+      - { pattern: "protected $except = [..., \"*\", ...];" }
+      - { pattern: "$ROUTE->withoutMiddleware($CSRFMW)" }
+    constraints:
+      - { metavar: CSRFMW, matches: '^\\?([A-Za-z_]+\\)*(VerifyCsrfToken|ValidateCsrfToken)::class$' }
+  - id: php.debug-enabled
+    severity: medium
+    languages: [php]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug mode / detailed error pages are enabled"
+    fix: "Disable debug mode and detailed error output in production (drive it from environment config)."
+    pattern-either:
+      - { pattern: "ini_set($K, $ON)" }
+      # Depth phase 5: Laravel config/app.php hard-wired to debug (or defaulting to it).
+      # Only an array a config file RETURNS (final review M6): an options array assigned to a
+      # variable ($opts = ['debug' => true]) is not app config. Limit: a returned JSON payload
+      # with a 'debug' => true key is still matched.
+      - { pattern: "[..., 'debug' => true, ...]", pattern-inside: "return $CFG;" }
+      - { pattern: "[..., \"debug\" => true, ...]", pattern-inside: "return $CFG;" }
+      - { pattern: "env('APP_DEBUG', true)" }
+      - { pattern: "env(\"APP_DEBUG\", true)" }
+      # Symfony front controller: a debug kernel, or the debug handler outside the APP_DEBUG check.
+      - { pattern: "new Kernel($KENV, true)" }
+      - pattern: "Debug::enable()"
+        pattern-not-inside: ["if ($C) { ...; }", "if ($C) $S;"]
+    constraints:
+      - { metavar: KENV, matches: '^["''](dev|test|debug)["'']$' }
+      - { metavar: K, matches: '^["'']display_errors["'']$' }
+      - { metavar: ON, matches: '^(["''](1|[Oo]n|[Tt]rue|stdout|stderr)["'']|1|true|TRUE)$' }
+  - id: php.autoescape-disabled
+    severity: medium
+    languages: [php]
+    cwe: CWE-116
+    owasp: "A03:2021"
+    message: "Output auto-escaping is disabled or bypassed for non-constant content"
+    fix: "Keep auto-escaping on; sanitize (e.g. DOMPurify / bleach) any HTML that must be rendered raw."
+    pattern-either:
+      - { pattern: "[..., 'autoescape' => false, ...]" }
+      - { pattern: "[..., \"autoescape\" => false, ...]" }
+  - id: php.jwt-unverified
+    severity: high
+    languages: [php]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (unsigned 'none' algorithm, unverified parse, or validation switched off)"
+    fix: "Verify the signature with a pinned algorithm and enforce expiry; never accept 'none'."
+    pattern-either:
+      - { pattern: "JWT::decode($T, $K, $ALGS)" }
+      # Phase 4 depth: lcobucci/jwt token parsed (Configuration::parser() or an inline
+      # Parser with a JoseEncoder) and never validated / asserted in the same function.
+      # Limit: per function only — validation in a helper method
+      # ($this->assertValid($token)) is not seen (FP).
+      - pattern: "$JCFG->parser()->parse($T)"
+        function-not-contains: ["$JV->validate(...)", "$JV->assert(...)", "$JT->verify(...)"]
+      - pattern: "(new Parser(new JoseEncoder()))->parse($T)"
+        function-not-contains: ["$JV->validate(...)", "$JV->assert(...)", "$JT->verify(...)"]
+    constraints:
+      - { metavar: ALGS, matches: '["''][Nn]one["'']' }
+  - id: php.xxe-enabled
+    severity: high
+    languages: [php]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: "XML parser is configured to resolve external entities / DTDs (XXE)"
+    fix: "Disallow DOCTYPE declarations and external entities (disallow-doctype-decl=true, DtdProcessing.Prohibit, resolve_entities=False)."
+    pattern-either:
+      - { pattern: "libxml_disable_entity_loader(false)" }
+      - { pattern: "LIBXML_NOENT" }
+      - { pattern: "LIBXML_DTDLOAD" }
+      # Phase 3: XMLReader parser properties (XMLReader::open(..., LIBXML_NOENT) matches above).
+      - { pattern: "$R->setParserProperty(XMLReader::SUBST_ENTITIES, true)" }
+      - { pattern: "$R->setParserProperty(XMLReader::LOADDTD, true)" }
+  - id: php.insecure-tempfile
+    severity: low
+    languages: [php]
+    cwe: CWE-377
+    owasp: "A01:2021"
+    message: "Temporary file with a predictable name or shared location (race / symlink attack)"
+    fix: "Create temp files atomically in a private directory (mkstemp, Files.createTempFile, os.CreateTemp, mkdtemp)."
+    pattern-either:
+      - { pattern: "fopen($P, ...)" }
+      - { pattern: "file_put_contents($P, ...)" }
+    constraints:
+      - { metavar: P, matches: '^["'']/tmp/' }
+  - id: php.hardcoded-credential
+    severity: high
+    languages: [php]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from a secret manager or the environment; rotate the exposed value."
+    pattern-either:
+      - { pattern: "$$N = $V" }
+      - { pattern: "$O->$N = $V" }
+      - { pattern: "[..., $N => $V, ...]" }
+      - { pattern: "define($N, $V)" }
+      # Phase 4 depth: a literal password passed to the database connection constructor.
+      # Own metavar DBP: V's regex plus documentation placeholders excluded
+      # ('changeme', 'your_password', '<db-password>', 'xxxxxx').
+      - { pattern: "new PDO($DSN, $DBU, $DBP, ...)" }
+      - { pattern: "new \\PDO($DSN, $DBU, $DBP, ...)" }
+      - { pattern: "mysqli_connect($DBH, $DBU, $DBP, ...)" }
+      - { pattern: "new mysqli($DBH, $DBU, $DBP, ...)" }
+      - { pattern: "new \\mysqli($DBH, $DBU, $DBP, ...)" }
+    constraints:
+      - { metavar: N, matches: '^["''`]?([A-Za-z0-9_$]*[_a-z0-9])?([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Pp]wd|PWD|[Ss]ecret|SECRET|[Ss]ecret_?[Kk]ey|SECRET_?KEY|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Kk]ey|ACCESS_?KEY|[Pp]rivate_?[Kk]ey|PRIVATE_?KEY)["''`]?$|^["''`]?[A-Za-z0-9_$]*[_a-z0-9]([Tt]oken|TOKEN)["''`]?$' }
+      # Not a placeholder (iac.secret-in-config / rb.hardcoded-credential shape:
+      # a ${...} / $VAR / {{...}} / %VAR% / <...> reference, ENC(...), vault:,
+      # changeme, password* / secret*, your_..., example..., xxx / *** runs,
+      # "not supplied / provided / set", true / false / null / none).
+      - { metavar: V, matches: '^[@bBrRuU]?["''`](?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|%\{.*\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|[Nn]ot[_-]?([Ss]upplied|[Pp]rovided|[Ss]et)|NOT[_-]?(SUPPLIED|PROVIDED|SET)|true|false|null|none)["''`]$)(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+      - { metavar: DBP, matches: '^[@bBrRuU]?["''`](?![<{]|[Yy]our|YOUR|[Cc]hange_?[Mm]e|CHANGEME|x{4,}|X{4,})(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+  - id: php.plaintext-password-compare
+    severity: medium
+    languages: [php]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared in plaintext (stored or compared without a password hash)"
+    fix: "Store a slow salted hash (bcrypt/argon2/scrypt/PBKDF2) and compare with the library's verify function."
+    pattern-either:
+      - { pattern: "$U->$P == $X" }
+      - { pattern: "$U->$P === $X" }
+      - { pattern: "$X == $U->$P" }
+      - { pattern: "$X === $U->$P" }
+      - { pattern: "$U[$P] == $X" }
+      - { pattern: "$U[$P] === $X" }
+      - { pattern: "$X == $U[$P]" }
+      - { pattern: "$X === $U[$P]" }
+      # Phase 4 depth: strcmp / strcasecmp / hash_equals on the stored plaintext password.
+      - { pattern: "$PWCMP($U->$P, $X)" }
+      - { pattern: "$PWCMP($X, $U->$P)" }
+      - { pattern: "$PWCMP($U[$P], $X)" }
+      - { pattern: "$PWCMP($X, $U[$P])" }
+    constraints:
+      - { metavar: PWCMP, matches: '^(strcmp|strcasecmp|hash_equals)$' }
+      - { metavar: P, matches: '^["'']?([Pp]ass(word|wd)?|PASSWORD|[Pp]wd)["'']?$' }
+      - { metavar: X, matches: '^(?!["''`]{2}$)(?!(null|NULL|undefined|None|nil|nullptr)$)(?!.*([Hh]ash|[Dd]igest|md5|MD5|sha|SHA|[Bb]crypt|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|cpassword|[Pp]assword2|[Nn]ew[Pp]assword|[Oo]ld[Pp]assword))' }
+      - { metavar: U, matches: '^(?!(req|request|ctx\.request|params|form|\$_(POST|GET|REQUEST|COOKIE)|\$request|\$req)\b)' }
+  - id: php.mass-assignment
+    severity: medium
+    languages: [php]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: "Whole request object is bound to a model, or a model disables mass-assignment protection with an empty guarded list (mass assignment)"
+    fix: "Bind an explicit allow-list of fields (DTO, fillable/only, fields list)."
+    pattern-either:
+      - { pattern: "$M->fill($D)" }
+      - { pattern: "$M->forceFill($D)" }
+      - { pattern: "$M->update($D)" }
+      - { pattern: "$M::create($D)" }
+      # Phase 3: an Eloquent model with an empty deny-list makes every column
+      # mass-assignable (fill / create / update with request data then binds all of it).
+      # Declaration-level heuristic (fix pass note): reported on the declaration alone,
+      # whether or not the application ever fills the model from request data.
+      - { pattern: "protected $guarded = [];" }
+      - { pattern: "protected $guarded = array();" }
+    constraints:
+      - { metavar: D, matches: '^(\$(request|req)->all\(\)|\$_(POST|GET|REQUEST)|\$(request|req)->input\(\)|request\(\)->all\(\)|Input::all\(\)|\$this->request->all\(\))$' }
+  - id: php.role-from-request
+    severity: high
+    languages: [php]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (role / admin / permissions) is set from request data"
+    fix: "Derive roles and privileges server-side from the authenticated principal and policy, never from the request."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$O->$F = $DATA" }
+        - { pattern: "[..., 'role' => $DATA, ...]" }
+        - { pattern: "[..., 'is_admin' => $DATA, ...]" }
+    constraints:
+      - { metavar: F, matches: '^([Ii]s_?[Aa]dmin|IS_ADMIN|[Aa]dmin|[Rr]oles?|[Pp]ermissions?|[Ii]s_?[Ss]taff|[Ii]s_?[Ss]uperuser|[Aa]uthorities|[Uu]ser_?[Rr]ole|[Aa]ccess_?[Ll]evel|[Pp]rivileges?)$' }
+  - id: php.redos
+    severity: medium
+    languages: [php]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS)"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier / RE2), and bound input length."
+    pattern-either:
+      - { pattern: "preg_match($RE, ...)" }
+      - { pattern: "preg_match_all($RE, ...)" }
+      - { pattern: "preg_replace($RE, ...)" }
+      - { pattern: "preg_replace_callback($RE, ...)" }
+      - { pattern: "preg_split($RE, ...)" }
+      - { pattern: "preg_grep($RE, ...)" }
+      # Phase 1 depth: a Laravel validation rule string ('required|regex:/.../' or
+      # ['required', 'regex:/.../']); the RX constraints below keep only such literals.
+      - { pattern: "$RX" }
+    constraints:
+      - { metavar: RX, matches: '^(["''])(?:[^"''|]*\|)*regex:' }
+      - { metavar: RE, matches: '^[@rRbBuU]*(["''`])(?:\\.|(?!\1).)*\1$' }
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      - { metavar: RX, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks: the author already guarded it.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RX, matches: '^(?!.*[*+?}]\+)' }
+  - id: php.route-missing-authz
+    severity: medium
+    languages: [php]
+    cwe: CWE-862
+    owasp: "A01:2021"
+    message: "State-changing route has no authentication / authorization guard (heuristic: guard names on the route)"
+    fix: "Require an authenticated, authorized principal on the route (middleware, @PreAuthorize, [Authorize], login_required), or install it globally."
+    group:
+      by: project
+      title: "No global authorization guard: state-changing routes have none of their own"
+    # Limits (final review I3 / M7): Symfony's firewall `access_control` (config/packages/
+    # security.yaml) is not seen — a project veto is judged over php files only, so a
+    # firewall-protected app's un-attributed #[Route] actions are reported. #[Route] is
+    # recognised by attribute name alone (no `use Symfony\...\Route` check). Slim `->add(X)`
+    # guards by what it adds (an auth-named middleware class / variable).
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|log-in|signin|sign-in|signup|sign-up|register|forgot|reset|password|health|public|webhook|callback|oauth|static|assets|favicon|ping|status|metrics|csrf|captcha|verify|confirm|activate|subscribe|contact|feedback|search|^/?$'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticat(e|ed|ion)$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|^middleware$|user_passes_test|restrict|granted|^security$'
+    unless-project-contains:
+      - '$C->middleware($M)'
+    constraints:
+      - { metavar: M, matches: '(auth|can:|verified|sanctum|jwt)' }
+      # The veto is the controller-constructor form ($this->middleware('auth')); a route's own ->middleware() is judged per route.
+      - { metavar: C, matches: '^\$this$' }
+  - id: php.route-unauthenticated
+    severity: low
+    languages: [php]
+    cwe: CWE-306
+    owasp: "A07:2021"
+    message: "Sensitive-looking route (admin/account/profile...) is reachable without an authentication guard (heuristic)"
+    fix: "Guard the route with the framework's authentication middleware / annotation."
+    group:
+      by: project
+      title: "No global authentication: sensitive routes are reachable anonymously"
+    # Limits (final review I3 / M7): see php.route-missing-authz — Symfony `access_control`
+    # in security.yaml is not seen; #[Route] is recognised by attribute name alone.
+    route:
+      methods: [GET]
+      path-matches: 'admin|account|settings|profile|internal|dashboard|manage|(^|/)users?(/|$)'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticat(e|ed|ion)$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|^middleware$|user_passes_test|restrict|granted|^security$'
+    unless-project-contains:
+      - '$C->middleware($M)'
+    constraints:
+      - { metavar: M, matches: '(auth|can:|verified|sanctum|jwt)' }
+      # The veto is the controller-constructor form ($this->middleware('auth')); a route's own ->middleware() is judged per route.
+      - { metavar: C, matches: '^\$this$' }
+  - id: php.rate-limit-missing
+    severity: low
+    languages: [php]
+    cwe: CWE-307
+    owasp: "A07:2021"
+    message: "Authentication route (login / reset / OTP) has no rate limit (heuristic: guard names and global limiters)"
+    fix: "Rate-limit and lock out repeated attempts on authentication routes."
+    group:
+      by: project
+      title: "No global rate limiter: authentication routes are unthrottled"
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|reset|forgot|otp|2fa|mfa|two-factor|verify-?account|recover'
+      requires-guard: 'rate|limit|throttle|slow_?down|brute'
+    unless-project-contains:
+      - 'RateLimiter::for(...)'
+  - id: php.session-fixation
+    severity: medium
+    languages: [php]
+    cwe: CWE-384
+    owasp: "A07:2021"
+    message: "Login handler writes the session without regenerating its id (session fixation)"
+    fix: "Regenerate the session id at login (req.session.regenerate, session.cycle_key / clear, changeSessionId, session_regenerate_id)."
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|authenticate'
+      handler-contains:
+        - '$_SESSION[$K] = $V'
+        - '$R->session()->put(...)'
+        # Depth phase 5: Symfony SessionInterface ($session / $request->getSession()).
+        - '$SFSESS->set(...)'
+      handler-not-contains:
+        - 'session_regenerate_id(...)'
+        - '$R->session()->regenerate(...)'
+        - 'Auth::attempt(...)'
+        - 'Auth::login(...)'
+        - '$SFSESS->migrate(...)'
+        - '$SFSESS->invalidate(...)'
+    constraints:
+      - { metavar: SFSESS, matches: '^(\$session|\$this->session|\$\w+->getSession\(\))$' }
+  - id: php.idor-candidate
+    severity: medium
+    languages: [php]
+    cwe: CWE-639
+    owasp: "A01:2021"
+    message: "Route loads a record by a client-supplied id with no ownership / tenant check in the handler (IDOR candidate, heuristic)"
+    fix: "Scope the lookup to the current principal (owner / tenant filter) or authorize access to the loaded object."
+    group:
+      by: file
+      title: "Records loaded by client-supplied id without an ownership check"
+    route:
+      handler-contains:
+        - '$M::find($ID)'
+        - '$M::findOrFail($ID)'
+        # Plan 12: write-by-id (delete / update a record chosen by the client).
+        - '$M::destroy($ID)'
+        - '$M::where($K, $ID)->delete()'
+        - '$M::where($K, $ID)->update(...)'
+        # Depth phase 5: Doctrine repository / EntityManager lookups by id.
+        - '$REPO->find($ID)'
+        - '$EM->find($CLS, $ID)'
+      handler-not-contains:
+        - '$this->denyAccessUnlessGranted(...)'
+        - '$this->isGranted(...)'
+        - '$this->getUser()'
+        - 'auth()'
+        - 'Auth::user()'
+        - 'Auth::id()'
+        - '$R->user()'
+        - 'Gate::$G(...)'
+        - '$this->authorize(...)'
+        - '$U->can(...)'
+    constraints:
+      - { metavar: ID, is-not-literal: true }
+      # A Doctrine repository by name ($invoiceRepository, $repo, $em->getRepository(X::class)).
+      - { metavar: REPO, matches: '^(\$(this->)?\w*([Rr]epository|[Rr]epo)|\$\w+->getRepository\([^)]*\))$' }
+      - { metavar: EM, matches: '^\$(this->)?(em|entityManager|objectManager)$' }
+      - { metavar: CLS, matches: '::class$' }
+  - id: php.user-enumeration
+    severity: low
+    languages: [php]
+    cwe: CWE-204
+    owasp: "A07:2021"
+    message: "Login / reset handler returns a message that reveals whether the account exists (user enumeration, heuristic)"
+    fix: "Return one generic message (\"invalid credentials\") for unknown users and wrong passwords alike."
+    route:
+      path-matches: 'login|log-in|sign-?in(?!g)|forgot|reset|recover'
+      handler-contains:
+        - '''$MSG'''
+        - '"$MSG"'
+    constraints:
+      - { metavar: MSG, matches: '([Uu]ser|[Aa]ccount|[Ee]-?mail|[Uu]sername|[Ll]ogin)[^"''`]{0,24}([Nn]ot [Ff]ound|[Dd]oes(n''t| not) [Ee]xist|[Nn]ot [Rr]egistered|[Nn]ot [Ee]xist)|[Nn]o [Ss]uch ([Uu]ser|[Aa]ccount)|[Uu]nknown ([Uu]ser|[Ee]-?mail|[Aa]ccount|[Uu]sername)|[Ii]nvalid [Uu]sername(?! or)|[Nn]o [Aa]ccount' }
+  - id: php.toctou-file
+    severity: low
+    languages: [php]
+    cwe: CWE-367
+    owasp: "A04:2021"
+    message: "File is checked, then used by path in the same function (check-then-use race, TOCTOU)"
+    fix: "Open once and act on the handle (exclusive create flags: O_EXCL / 'x' / CreateNew), instead of checking the path first."
+    pattern-either:
+      - { pattern: 'fopen($P, ...)' }
+      - { pattern: 'file_put_contents($P, ...)' }
+      - { pattern: 'file_get_contents($P, ...)' }
+      - { pattern: 'unlink($P)' }
+      - { pattern: 'chmod($P, ...)' }
+      - { pattern: 'rename($P, ...)' }
+    function-contains:
+      - 'file_exists($P)'
+      - 'is_file($P)'
+      - 'is_writable($P)'
+      - 'is_readable($P)'
+  - id: php.unkeyed-header-reflection
+    severity: low
+    languages: [php]
+    cwe: CWE-444
+    owasp: "A05:2021"
+    message: "An unkeyed forwarding header (X-Forwarded-Host, X-Original-URL...) is reflected into the response (cache poisoning / link poisoning)"
+    fix: "Build absolute URLs from configuration, not request headers; strip or allow-list forwarding headers at the proxy."
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: '$_SERVER[''HTTP_X_FORWARDED_HOST'']' }
+        - { pattern: '$_SERVER["HTTP_X_FORWARDED_HOST"]' }
+        - { pattern: '$_SERVER[''HTTP_X_FORWARDED_PROTO'']' }
+        - { pattern: '$_SERVER["HTTP_X_FORWARDED_PROTO"]' }
+        - { pattern: '$_SERVER[''HTTP_X_FORWARDED_PREFIX'']' }
+        - { pattern: '$_SERVER["HTTP_X_FORWARDED_PREFIX"]' }
+        - { pattern: '$_SERVER[''HTTP_X_ORIGINAL_URL'']' }
+        - { pattern: '$_SERVER["HTTP_X_ORIGINAL_URL"]' }
+        - { pattern: '$_SERVER[''HTTP_X_REWRITE_URL'']' }
+        - { pattern: '$_SERVER["HTTP_X_REWRITE_URL"]' }
+        - { pattern: '$_SERVER[''HTTP_X_HOST'']' }
+        - { pattern: '$_SERVER["HTTP_X_HOST"]' }
+        - { pattern: '$_SERVER[''HTTP_X_FORWARDED_SERVER'']' }
+        - { pattern: '$_SERVER["HTTP_X_FORWARDED_SERVER"]' }
+      sinks:
+        - { pattern: 'header($DATA, ...)' }
+        - { pattern: 'echo $DATA' }
+  - id: php.zip-slip
+    severity: high
+    languages: [php]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Resolve the target path, canonicalise it and verify it stays under the extraction directory before writing; reject entries that escape it."
+    inherit-sources: false
+    function-not-contains:
+      - 'strpos($X, ''..'')'
+      - 'str_contains($X, ''..'')'
+      - 'str_starts_with(...)'
+      - 'strpos(realpath(...), ...)'
+    taint:
+      sources:
+        - { pattern: '$Z->getNameIndex(...)' }
+        - { pattern: '$Z->statIndex(...)' }
+      sinks:
+        - { pattern: 'file_put_contents($DATA, ...)' }
+        - { pattern: 'fopen($DATA, ...)' }
+        - { pattern: 'mkdir($DATA, ...)' }
+        - { pattern: 'copy($S, $DATA, ...)' }
+  - id: php.sql-injection-stored
+    severity: medium
+    languages: [php]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: "A value read back from the database is concatenated into SQL (second-order SQL injection; heuristic: every stored value is treated as untrusted)"
+    fix: "Bind stored values as query parameters too; validate identifiers (table / column names) against a strict allow-list before building SQL."
+    inherit-sources: false
+    function-not-contains:
+      - 'preg_match(...)'
+    # $DB->query is a generic name: a DOMXPath ($xpath / $xp) query is php.xpath-injection.
+    constraints:
+      - { metavar: DB, matches: "^(?!\\$x(path|p|Path)$)" }
+    taint:
+      sources:
+        - { pattern: '$S->fetch(...)' }
+        - { pattern: '$S->fetchAll(...)' }
+        - { pattern: '$S->fetchColumn(...)' }
+        - { pattern: 'mysqli_fetch_assoc(...)' }
+        - { pattern: 'mysqli_fetch_array(...)' }
+        - { pattern: 'mysqli_fetch_row(...)' }
+        - { pattern: '$R->fetch_assoc()' }
+        - { pattern: '$R->fetch_array(...)' }
+        - { pattern: '$M::find(...)' }
+        - { pattern: '$M::where(...)->first()' }
+        # Phase 1 depth: Doctrine DBAL rows.
+        - { pattern: '$S->fetchAssociative(...)' }
+        - { pattern: '$S->fetchAllAssociative(...)' }
+      sinks:
+        - { pattern: "mysqli_query($C, $DATA)" }
+        - { pattern: "$DB->query($DATA)" }
+        - { pattern: "$DB->exec($DATA)" }
+        - { pattern: "DB::raw($DATA)" }
+        - { pattern: "DB::select($DATA, ...)" }
+        - { pattern: "DB::statement($DATA, ...)" }
+        - { pattern: "$Q->whereRaw($DATA, ...)" }
+        - { pattern: "$Q->selectRaw($DATA, ...)" }
+        - { pattern: "$Q->orderByRaw($DATA, ...)" }
+        # Phase 1 depth: Doctrine DBAL.
+        - { pattern: "$DB->executeQuery($DATA, ...)" }
+        - { pattern: "$DB->executeStatement($DATA, ...)" }
+  - id: php.connection-string-injection
+    severity: high
+    languages: [php]
+    cwe: CWE-99
+    owasp: "A03:2021"
+    message: "User-controlled data selects the database connection string or host (connection-string injection)"
+    fix: "Take connection strings from configuration or the environment; never build them from request data (allow-list any user-selectable target)."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: 'new PDO($DATA, ...)' }
+        - { pattern: 'mysqli_connect($DATA, ...)' }
+        - { pattern: 'new mysqli($DATA, ...)' }
+        - { pattern: 'pg_connect($DATA)' }
+        # Phase 1 depth: MongoDB client / driver manager URIs, Doctrine DBAL connection parameters.
+        - { pattern: 'new MongoDB\Client($DATA, ...)' }
+        - { pattern: 'new \MongoDB\Client($DATA, ...)' }
+        - { pattern: 'new MongoDB\Driver\Manager($DATA, ...)' }
+        - { pattern: 'new \MongoDB\Driver\Manager($DATA, ...)' }
+        - { pattern: 'DriverManager::getConnection($DATA, ...)' }
+  - id: php.csrf-missing
+    severity: medium
+    languages: [php]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    group:
+      by: project
+      title: "No CSRF token check: state-changing requests write without one"
+    message: "Request-driven database write (UPDATE / INSERT / DELETE) with no anti-CSRF token check in the same unit (heuristic)"
+    fix: "Issue a per-session token, embed it in the form, and compare it with hash_equals() before any state change (or use the framework's CSRF middleware)."
+    pattern-either:
+      - { pattern: '$Q = $S' }
+      - { pattern: 'mysqli_query($C, $S)' }
+      - { pattern: '$DB->query($S)' }
+      - { pattern: '$DB->exec($S)' }
+      - { pattern: '$DB->prepare($S)' }
+    constraints:
+      # The statement text itself is a write: a read is not a state change.
+      - { metavar: S, matches: '^["''`]\s*(UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO)\b' }
+      # The app-level veto: a csrf-named middleware ($csrf, $container->get('csrf')).
+      - { metavar: SLIMCSRF, matches: '^(\$(this->)?csrf[A-Za-z]*|\$container->get\(["'']csrf["'']\))$' }
+    function-contains:
+      - '$_POST[$K]'
+      - '$_GET[$K]'
+      - '$_REQUEST[$K]'
+      # Phase 2 depth: a Slim / PSR-7 handler reads the form through getParsedBody().
+      - '$PSRREQ->getParsedBody()'
+    # Slim's CSRF middleware installed on the app, a group or a route guards every handler.
+    unless-project-contains:
+      - 'new \Slim\Csrf\Guard(...)'
+      - 'new Slim\Csrf\Guard(...)'
+      # The short `new Guard(...)` only via Slim's import (any class may be named Guard).
+      - 'use Slim\Csrf\Guard;'
+      - '$SLIMAPP->add($SLIMCSRF)'
+    function-not-contains:
+      - 'hash_equals(...)'
+      - 'checkToken(...)'
+      - 'csrf_verify(...)'
+      - 'check_csrf(...)'
+      - 'verify_csrf(...)'
+      - '$X == $_SESSION[$T]'
+      - '$_SESSION[$T] == $X'
+      - '$X === $_SESSION[$T]'
+      - '$_SESSION[$T] === $X'
+  - id: php.entity-exposure
+    severity: low
+    languages: [php]
+    cwe: CWE-213
+    owasp: "A01:2021"
+    message: "Handler returns a persistence object directly instead of a response DTO (excessive data exposure, heuristic)"
+    fix: "Map the entity to a response DTO that carries only the fields the client needs."
+    route:
+      handler-contains:
+        - 'return $M::all();'
+        - 'return $M::find($ID);'
+        - 'return $M::findOrFail($ID);'
+        - 'return response()->json($M::all());'
+      handler-not-contains:
+        - '$R::collection(...)'
+        - '$X->makeHidden(...)'
+  - id: php.sensitive-field-serialized
+    severity: medium
+    languages: [php]
+    cwe: CWE-200
+    owasp: "A01:2021"
+    message: "A model field holding a secret (password, token, API key, SSN, PIN) is serialized to clients: it carries no serializer-exclusion marker (heuristic)"
+    fix: "Exclude the field from serialization (@JsonIgnore, [JsonIgnore], json:\"-\", $hidden, select: false) or keep it off response models."
+    pattern: "protected $fillable = [..., 'password', ...];"
+    # A mass-assignable password attribute the model does not hide from toArray() / toJson().
+    function-not-contains:
+      - "protected $hidden = [..., 'password', ...];"
+  - id: php.format-string
+    severity: medium
+    languages: [php]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: User-controlled data is used as a format string
+    fix: Use a constant format string and pass user data only as arguments.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "sprintf($DATA, ...)" }
+        - { pattern: "vsprintf($DATA, ...)" }
+        - { pattern: "vprintf($DATA, ...)" }
+        - { pattern: "fprintf($H, $DATA, ...)" }
+  - id: php.clickjacking-disabled
+    severity: low
+    languages: [php]
+    cwe: CWE-1021
+    owasp: "A05:2021"
+    message: "Clickjacking protection (X-Frame-Options / frame-ancestors) is disabled"
+    fix: "Keep X-Frame-Options DENY/SAMEORIGIN or a CSP frame-ancestors directive."
+    pattern-either:
+      - { pattern: "header_remove($N)" }
+      - { pattern: "$R->headers->remove($N)" }
+    constraints:
+      - { metavar: N, matches: "^[\"'][Xx]-[Ff]rame-[Oo]ptions[\"']$" }
+  - id: php.graphql-injection
+    severity: high
+    languages: [php]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data is concatenated into a GraphQL document (GraphQL injection)
+    fix: Keep the GraphQL document constant and pass user data as variables.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$C->runRawQuery($DATA, ...)" }
+        # Phase 1 depth: webonyx/graphql-php (the document is the second argument).
+        - { pattern: "GraphQL::executeQuery($SC, $DATA, ...)" }
+        - { pattern: 'GraphQL\GraphQL::executeQuery($SC, $DATA, ...)' }
+        - { pattern: '\GraphQL\GraphQL::executeQuery($SC, $DATA, ...)' }
+  - id: php.unsafe-yaml-load
+    severity: medium
+    languages: [php]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "YAML is parsed with object construction enabled (Symfony PARSE_OBJECT / yaml_parse callbacks)"
+    fix: "Parse YAML without PARSE_OBJECT and without tag callbacks; map the result to your own types."
+    constraints:
+      - { metavar: FL, matches: "PARSE_OBJECT(?!_FOR_MAP)" }
+    # Taint-gated (Plan 14 review minor): a local config file is not attacker input.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Yaml::parse($DATA, $FL)" }
+        - { pattern: "Yaml::parseFile($DATA, $FL)" }
+        - { pattern: "yaml_parse($DATA, $P, $N, $CB)" }
+        - { pattern: "yaml_parse_file($DATA, $P, $N, $CB)" }
+  - id: php.el-injection
+    severity: critical
+    languages: [php]
+    cwe: CWE-917
+    owasp: "A03:2021"
+    message: User-controlled data is evaluated as a Symfony ExpressionLanguage expression
+    fix: Keep expressions constant; pass user data only as expression variables.
+    constraints:
+      - { metavar: EL, matches: '([Ee]xpression|[Ll]anguage|^\$el$)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$EL->evaluate($DATA, ...)" }
+        - { pattern: "$EL->compile($DATA, ...)" }
+  - id: php.unsafe-memory
+    severity: medium
+    languages: [php]
+    cwe: CWE-787
+    owasp: "A04:2021"
+    message: "FFI memory is allocated, copied or set with a request-controlled size"
+    fix: "Bounds-check sizes before FFI calls; keep FFI types constant."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "FFI::new($DATA, ...)" }
+        - { pattern: "FFI::memcpy($D, $S, $DATA)" }
+        - { pattern: "FFI::memset($P, $V, $DATA)" }

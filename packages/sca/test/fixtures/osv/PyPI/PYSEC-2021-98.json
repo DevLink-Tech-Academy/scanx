@@ -1,0 +1,41 @@
+{
+  "id": "PYSEC-2021-98",
+  "schema_version": "1.6.0",
+  "summary": "Django header injection",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "django"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "2.2"
+            },
+            {
+              "fixed": "2.2.24"
+            },
+            {
+              "introduced": "3.0"
+            },
+            {
+              "fixed": "3.1.12"
+            },
+            {
+              "introduced": "3.2"
+            },
+            {
+              "fixed": "3.2.4"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "database_specific": {
+    "severity": "MODERATE"
+  }
+}

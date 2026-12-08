@@ -1,0 +1,9 @@
+{
+  "Resources": {
+    "Site": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": { "AccessControl": "PublicReadWrite" } // expect-finding: iac.public-bucket
+    },
+    "Logs": { "Type": "AWS::S3::Bucket", "Properties": { "AccessControl": "LogDeliveryWrite" } }
+  }
+}

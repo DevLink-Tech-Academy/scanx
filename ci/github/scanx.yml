@@ -1,0 +1,130 @@
+# scanx: scan every push and pull request, gate on NEW findings, record the scan in
+# scan history and email the PDF report to the committer.
+#
+# Put this file in a central repository's .github/workflows/ and either
+#   - require it for every repository with an organisation ruleset
+#     ("Require workflows to pass before merging", see setup-ruleset.md), or
+#   - call it from each repository with ci/github/caller.yml.
+# A ruleset-required workflow runs for pull requests only; the default-branch baseline
+# that --fail-on-new compares against comes from the worker's push webhook (or from the
+# caller workflow, which also runs on push). See setup-ruleset.md.
+# Runs on the self-hosted runner group labelled `scanx` (scanx on PATH, network access to
+# the history database and the SMTP relay). Fork pull requests never reach it: they get
+# no secrets and would run untrusted code on the runner, so they are skipped with a notice.
+# Secrets (organisation secrets): SCANX_DB_URL (the scanx_ci role), SCANX_SMTP_HOST,
+# SCANX_SMTP_PORT, SCANX_SMTP_USER, SCANX_SMTP_PASSWORD, SCANX_SMTP_FROM.
+# Central config (optional): the `config` input (or, for ruleset-required runs, which get no
+# inputs, the organisation variable SCANX_CONFIG) names a scanx.yaml in the central CI
+# repository (`config-repository` / variable SCANX_CONFIG_REPOSITORY, ref `config-ref` /
+# SCANX_CONFIG_REF, default main). The scan then uses it via --config: a repository's own
+# scanx.yaml may only add exclude entries, which the report lists. A private central
+# repository needs the organisation secret SCANX_CONFIG_READ (a read-only token).
+name: scanx
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+    inputs:
+      config:
+        description: "Path of the central scanx.yaml inside the central CI repository (empty: the repository's own scanx.yaml)"
+        type: string
+        required: false
+        default: ""
+      config-repository:
+        description: "owner/name of the central CI repository holding the config"
+        type: string
+        required: false
+        default: ""
+      config-ref:
+        description: "Branch or tag of the central CI repository (default: main)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scanx-${{ github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  fork-pull-request:
+    name: scanx (fork pull request)
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip the scan
+        run: echo "::notice::scanx does not scan pull requests from forks (no secrets, and the self-hosted runner never runs fork code). A maintainer can push the branch to this repository to have it scanned."
+
+  scan:
+    name: scanx
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, scanx]
+    timeout-minutes: 60
+    env:
+      SCANX_DB_URL: ${{ secrets.SCANX_DB_URL }}
+      SCANX_SMTP_HOST: ${{ secrets.SCANX_SMTP_HOST }}
+      SCANX_SMTP_PORT: ${{ secrets.SCANX_SMTP_PORT }}
+      SCANX_SMTP_USER: ${{ secrets.SCANX_SMTP_USER }}
+      SCANX_SMTP_PASSWORD: ${{ secrets.SCANX_SMTP_PASSWORD }}
+      SCANX_SMTP_FROM: ${{ secrets.SCANX_SMTP_FROM }}
+      # The branch the scan is recorded under: the PR's head branch, else the pushed branch.
+      BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Without a repository, actions/checkout would fetch THIS repository: its own file would pose as the central config.
+      - name: Refuse a config without a config repository
+        if: (inputs.config || vars.SCANX_CONFIG) != '' && (inputs.config-repository || vars.SCANX_CONFIG_REPOSITORY) == ''
+        shell: bash
+        run: |
+          echo "::error::scanx: a central config is set but not its repository: set the config-repository input or the SCANX_CONFIG_REPOSITORY organisation variable"
+          exit 1
+
+      - name: Check out the central scanx config
+        if: (inputs.config || vars.SCANX_CONFIG) != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.config-repository || vars.SCANX_CONFIG_REPOSITORY }}
+          ref: ${{ inputs.config-ref || vars.SCANX_CONFIG_REF || 'main' }}
+          path: .scanx-central
+          token: ${{ secrets.SCANX_CONFIG_READ || github.token }}
+          persist-credentials: false
+
+      # Out of the scanned tree, so the central repository is never scanned as part of this one.
+      - name: Move the central config out of the workspace
+        if: (inputs.config || vars.SCANX_CONFIG) != ''
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/scanx-central" && mv .scanx-central "$RUNNER_TEMP/scanx-central"
+
+      - name: scanx scan
+        shell: bash
+        env:
+          SCANX_CONFIG: ${{ inputs.config || vars.SCANX_CONFIG }}
+        run: |
+          CONFIG=()
+          if [ -n "$SCANX_CONFIG" ]; then CONFIG=(--config "$RUNNER_TEMP/scanx-central/$SCANX_CONFIG"); fi
+          scanx scan . --format pdf --output scanx-report.pdf --email --fail-on-new --require-history --branch "$BRANCH" --scan-id-file scanx-scan-id "${CONFIG[@]}"
+
+      - name: scanx JSON report
+        if: always()
+        shell: bash
+        run: |
+          if [ -s scanx-scan-id ]; then scanx history export "$(cat scanx-scan-id)" --format json > scanx-report.json; else echo "scanx: the scan was not recorded; no JSON report"; fi
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scanx-report
+          path: |
+            scanx-report.pdf
+            scanx-report.json
+          if-no-files-found: ignore

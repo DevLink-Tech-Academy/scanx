@@ -1,0 +1,25 @@
+# azure-pipelines.scanx.yml in a repository: runs the central scanx template.
+# Replace YOUR-PROJECT/YOUR-CI-REPO with the Azure Repos repository holding
+# ci/azure/scanx-template.yml. Create a pipeline from this file named <repo>-scanx,
+# then run apply-branch-policies.ps1 so it blocks pull requests into the default branch.
+trigger:
+  branches:
+    include: ["*"]
+
+# Pull requests in Azure Repos are gated by the build-validation policy; `pr` applies
+# when the repository is on GitHub.
+pr:
+  branches:
+    include: ["*"]
+
+resources:
+  repositories:
+    - repository: scanx
+      type: git
+      name: YOUR-PROJECT/YOUR-CI-REPO
+
+extends:
+  template: ci/azure/scanx-template.yml@scanx
+  # Optional: scan with the central config in YOUR-CI-REPO (the repo's scanx.yaml may then only add excludes).
+  # parameters:
+  #   config: scanx/scanx-ci.yaml

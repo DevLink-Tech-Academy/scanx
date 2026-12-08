@@ -1,0 +1,1786 @@
+# Shared source set (Plan 7 Task 2): every taint rule in this pack inherits
+# these (a rule opts out with `inherit-sources: false`). Rules list only what is
+# specific to them — sinks, sanitizers, and (java) parameter-annotation sources,
+# which extends-sources cannot carry.
+extends-sources:
+  languages: [python]
+  sources:
+    - { pattern: "request.args.get($X, ...)" }
+    - { pattern: "request.args[$X]" }
+    - { pattern: "request.form.get($X, ...)" }
+    - { pattern: "request.form[$X]" }
+    - { pattern: "request.values.get($X, ...)" }
+    - { pattern: "request.get_json()" }
+    - { pattern: "request.json" }
+    - { pattern: "request.cookies.get($X, ...)" }
+    - { pattern: "request.headers.get($X, ...)" }
+    - { pattern: "request.GET.get($X, ...)" }
+    - { pattern: "request.GET[$X]" }
+    - { pattern: "request.POST.get($X, ...)" }
+    - { pattern: "request.POST[$X]" }
+    - { pattern: "request.body" }
+    - { pattern: "request.data" }
+    - { pattern: "input($X)" }
+    # The fully-qualified flask.request form (import flask; flask.request.args...).
+    - { pattern: "flask.request.args.get($X, ...)" }
+    - { pattern: "flask.request.args[$X]" }
+    - { pattern: "flask.request.args.getlist($X)" }
+    - { pattern: "flask.request.form.get($X, ...)" }
+    - { pattern: "flask.request.form[$X]" }
+    - { pattern: "flask.request.form.getlist($X)" }
+    - { pattern: "flask.request.values.get($X, ...)" }
+    - { pattern: "flask.request.cookies.get($X, ...)" }
+    - { pattern: "flask.request.headers.get($X, ...)" }
+    - { pattern: "flask.request.headers.getlist($X)" }
+    - { pattern: "flask.request.get_json()" }
+    - { pattern: "flask.request.json" }
+    - { pattern: "flask.request.data" }
+    - { pattern: "flask.request.query_string" }
+    - { pattern: "request.args.getlist($X)" }
+    - { pattern: "request.form.getlist($X)" }
+    - { pattern: "request.values.getlist($X)" }
+    - { pattern: "request.headers.getlist($X)" }
+    - { pattern: "request.cookies.getlist($X)" }
+    - { pattern: "request.query_string" }
+    - { pattern: "request.GET.getlist($X)" }
+    - { pattern: "request.POST.getlist($X)" }
+    - { pattern: "request.META.get($X, ...)" }
+rules:
+  - id: py.cmd-injection
+    severity: critical
+    languages: [python]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    # argv policy (depth phase 1 ruling): a tainted program, shell command line OR argv entry
+    # is reported (an argv entry is argument injection, CWE-88 class), as kt.cmd-injection.
+    message: "User-controlled data reaches command execution (program, shell command line or an argv entry: argument injection)"
+    fix: Avoid shell execution of user input; pass arguments as a list without shell=True, or shlex.quote() untrusted values.
+    constraints:
+      - { metavar: EXEC, matches: "^(exec[lv]p?e?|spawn[lv]p?e?|popen[234])$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "os.system($DATA)" }
+        - { pattern: "subprocess.call($DATA, ...)" }
+        - { pattern: "subprocess.run($DATA, ...)" }
+        # subprocess.Popen (Plan 6, Task 6, PyGoat ground-truthing): a
+        # distinct sink shape from call/run above. This pattern does not
+        # itself check for shell=True — the taint engine, not the sink
+        # pattern, is what gates a finding on a real tainted flow reaching
+        # this call.
+        - { pattern: "subprocess.Popen($DATA, ...)" }
+        # Depth phase 1: os.popen, os.exec* / os.spawn* (tainted program or
+        # argv element: any argument position), asyncio subprocesses, pexpect.
+        - { pattern: "os.popen($DATA, ...)" }
+        # One clause per position: a leading `...` binds only the first split,
+        # so the taint check would see only the first argument.
+        - { pattern: "os.$EXEC($DATA, ...)" }
+        - { pattern: "os.$EXEC($A1, $DATA, ...)" }
+        - { pattern: "os.$EXEC($A1, $A2, $DATA, ...)" }
+        - { pattern: "os.$EXEC($A1, $A2, $A3, $DATA, ...)" }
+        - { pattern: "os.$EXEC($A1, $A2, $A3, $A4, $DATA, ...)" }
+        - { pattern: "os.$EXEC($A1, $A2, $A3, $A4, $A5, $DATA, ...)" }
+        - { pattern: "asyncio.create_subprocess_shell($DATA, ...)" }
+        - { pattern: "asyncio.create_subprocess_exec($DATA, ...)" }
+        - { pattern: "pexpect.spawn($DATA, ...)" }
+        - { pattern: "pexpect.run($DATA, ...)" }
+      sanitizers:
+        - { pattern: "shlex.quote($DATA)" }
+  - id: py.sql-injection
+    severity: critical
+    languages: [python]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: User-controlled data reaches a SQL query
+    fix: Use parameterized queries with bound placeholders instead of string concatenation.
+    # $CUR.execute is a generic name: a GraphQL schema executor is not a cursor.
+    constraints:
+      - { metavar: CUR, matches: "^(?!.*([Ss]chema|[Gg]raph))" }
+      - { metavar: PG, matches: "^(con|conn\\w*|connection\\w*|pool|db|\\w*_(conn|connection|pool|db))$" }
+      - { metavar: MODEL, matches: "^[A-Z]\\w*$" }
+      - { metavar: PD, matches: "^(pd|pandas)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$CUR.execute($DATA, ...)" }
+        # Django ORM raw() (Plan 6, Task 6, PyGoat ground-truthing): a
+        # two-hop attribute chain, distinct sink shape from the DB-API
+        # `$CUR.execute(...)` clause above. A single clause suffices, exactly
+        # as for execute() above: `...` is zero-or-more, so it covers both
+        # `$M.objects.raw($DATA)` and `$M.objects.raw($DATA, params)`.
+        - { pattern: "$M.objects.raw($DATA, ...)" }
+        - { pattern: "$CUR.executemany($DATA, ...)" }
+        - { pattern: "text($DATA)" }
+        - { pattern: "$QS.extra($DATA, ...)" }
+        - { pattern: "RawSQL($DATA, ...)" }
+        # Depth phase 1: asyncpg fetch / fetchrow / fetchval on a
+        # connection- or pool-named receiver (fetch alone is a generic name).
+        - { pattern: "$PG.fetch($DATA, ...)" }
+        - { pattern: "$PG.fetchrow($DATA, ...)" }
+        - { pattern: "$PG.fetchval($DATA, ...)" }
+        # Peewee: Database.execute_sql, Model.raw (capitalised model class), SQL().
+        - { pattern: "$DB.execute_sql($DATA, ...)" }
+        - { pattern: "$MODEL.raw($DATA, ...)" }
+        - { pattern: "SQL($DATA, ...)" }
+        # pandas read_sql / read_sql_query.
+        - { pattern: "$PD.read_sql($DATA, ...)" }
+        - { pattern: "$PD.read_sql_query($DATA, ...)" }
+  - id: py.code-injection
+    severity: high
+    languages: [python]
+    cwe: CWE-95
+    owasp: "A03:2021"
+    message: User-controlled data reaches eval/exec
+    fix: Never eval or exec user input; use ast.literal_eval for data or an explicit dispatch table.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "compile($DATA, ...)" }
+        - { pattern: "eval($DATA)" }
+        - { pattern: "exec($DATA)" }
+        # PIL ImageMath.eval (Plan 6, Task 6, PyGoat ground-truthing): a real
+        # eval-like sink behind an attribute callee (not the bare `eval`
+        # identifier) and a multi-argument call shape — distinct from both
+        # patterns above. `...` covers the img=/b=/r=/g=-style keyword
+        # operands the real PyGoat call passes alongside the expression.
+        - { pattern: "ImageMath.eval($DATA, ...)" }
+        # Depth phase 1: pandas expression evaluation (DataFrame.eval / query,
+        # pandas.eval) on a frame- or pandas-named receiver, and the code
+        # module's interactive interpreter / console.
+        - { pattern: "$DF.eval($DATA, ...)" }
+        - { pattern: "$DF.query($DATA, ...)" }
+        - { pattern: "$INTERP.runsource($DATA, ...)" }
+        - { pattern: "$CONSOLE.push($DATA, ...)" }
+    constraints:
+      - { metavar: DF, matches: "^(pd|pandas|df\\w*|\\w*_df|\\w*[Ff]rame\\w*)$" }
+      - { metavar: CONSOLE, matches: "[Cc]onsole" }
+  - id: py.ssrf
+    severity: critical
+    languages: [python]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: User-controlled URL reaches an outbound HTTP request (SSRF)
+    fix: Validate the URL against an allowlist of hosts before fetching.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "requests.get($DATA, ...)" }
+        - { pattern: "urllib.request.urlopen($DATA)" }
+        # Depth phase 2: httpx module functions; httpx / aiohttp / urllib3 client
+        # instances, either constructed in place or held in a client-named variable
+        # (anchored names: a cache's .get or an ORM session's .delete is no request).
+        - { pattern: "httpx.$HXF($DATA, ...)" }
+        - { pattern: "httpx.request($HXM, $DATA, ...)" }
+        - { pattern: "httpx.stream($HXM, $DATA, ...)" }
+        - { pattern: "urllib3.request($HXM, $DATA, ...)" }
+        - { pattern: "$HCTOR(...).$HCM($DATA, ...)" }
+        - { pattern: "$HCTOR(...).request($HXM, $DATA, ...)" }
+        - { pattern: "$HC.$HCM($DATA, ...)" }
+        - { pattern: "$HC.request($HXM, $DATA, ...)" }
+        - { pattern: "$HC.stream($HXM, $DATA, ...)" }
+    constraints:
+      - { metavar: HXF, matches: "^(get|post|put|patch|delete|head|options)$" }
+      - { metavar: HCM, matches: "^(get|post|put|patch|head|options)$" }
+      - { metavar: HCTOR, matches: "^(httpx\\.(Async)?Client|aiohttp\\.ClientSession|urllib3\\.PoolManager)$" }
+      # Bare `session` / `http` / `client` are excluded: Flask's session dict, SQLAlchemy
+      # sessions and redis clients share them (limit: `async with aiohttp.ClientSession()
+      # as session` and `http = urllib3.PoolManager()` are FNs under those names).
+      - { metavar: HC, matches: "^(http_client|httpx_client|async_client|aclient|client_session|http_session|aio_session|pool_manager|http_pool)$" }
+  - id: py.weak-hash-md5
+    severity: medium
+    languages: [python]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: MD5 is cryptographically broken; use sha256 or stronger
+    # `...` alone matches ZERO or more arguments (schema.ts's ELLIPSIS NOTE),
+    # so this single pattern covers both real hashlib.md5 call shapes: the
+    # zero-arg constructor (hashlib.md5() followed by .update(data)) and the
+    # one-shot hashlib.md5(data) form — verified against real python parses
+    # (both compile to `call` and both match this pattern; see task-8-report.md).
+    pattern-either:
+      - { pattern: "hashlib.md5(...)" }
+      # Depth phase 4: PyCryptodome (Crypto / Cryptodome namespaces) and cryptography's
+      # hazmat hash object (hashes.MD5() in hashes.Hash / HMAC).
+      - { pattern: "$MDH.new(...)" }
+      - { pattern: "hashes.MD5()" }
+    constraints:
+      - { metavar: MDH, matches: '^((Crypto|Cryptodome)\.Hash\.)?MD5$' }
+  - id: py.weak-hash-sha1
+    severity: medium
+    languages: [python]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: SHA-1 is cryptographically broken; use sha256 or stronger
+    pattern-either:
+      - { pattern: "hashlib.sha1(...)" }
+      # Depth phase 4: PyCryptodome and cryptography's hazmat hash object.
+      - { pattern: "$SHH.new(...)" }
+      - { pattern: "hashes.SHA1()" }
+    constraints:
+      - { metavar: SHH, matches: '^((Crypto|Cryptodome)\.Hash\.)?SHA1?$' }
+  - id: py.path-traversal
+    severity: high
+    languages: [python]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: User-controlled data selects a filesystem path (path traversal)
+    fix: Reduce the name to its final component (basename) and resolve it under a fixed directory; never pass request data as a path.
+    # open() is a READ sink only with no mode or an r-mode; write modes belong to py.file-write.
+    constraints:
+      - { metavar: MODE, matches: "^['\"]r" }
+      # Depth phase 3: pathlib reads, on the path object itself (a tainted
+      # receiver: Path(p), Path(base) / p, a variable holding one).
+      - { metavar: PTR, matches: "^(read_text|read_bytes)$" }
+      - { metavar: PRMODE, matches: "^['\"]r" }
+      - { metavar: PTH, matches: "^(pathlib\\.)?Path$" }
+      # Django's static.serve(request, path): the view's request object first.
+      - { metavar: DJRQ, matches: "^(request|req)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "open($DATA)" }
+        - { pattern: "open($DATA, $MODE, ...)" }
+        - { pattern: "io.open($DATA)" }
+        - { pattern: "send_file($DATA, ...)" }
+        - { pattern: "os.remove($DATA)" }
+        - { pattern: "os.unlink($DATA)" }
+        - { pattern: "shutil.rmtree($DATA, ...)" }
+        # A pathlib read is guarded by a containment check on the SAME path object
+        # in the function: the path resolved (resolve() / realpath / abspath) AND a
+        # prefix / is_relative_to test on it (OWASP Benchmark Python decoys). Either
+        # half alone is no guard ("../" escapes an unresolved prefix check): the
+        # sink is listed twice, each copy vetoed by one half, so it reports unless
+        # both are present. Scoped to the pathlib reads (the Benchmark shape);
+        # open() and the other sinks keep reporting through such a check.
+        - pattern: "$DATA.$PTR(...)"
+          function-not-contains:
+            - "str($DATA).startswith(...)"
+            - "$DATA.is_relative_to(...)"
+        - pattern: "$DATA.$PTR(...)"
+          function-not-contains:
+            - "$DATA = $RX.resolve(...)"
+            - "$DATA = os.path.realpath(...)"
+            - "$DATA = os.path.abspath(...)"
+        # unlink() only on a path object built from the data in the same
+        # expression (an ORM record's rec.unlink() deletes a row, not a file).
+        - { pattern: "$PTH($DATA).unlink(...)" }
+        - { pattern: "($PB / $DATA).unlink(...)" }
+        # Path.open() is generic by name: only on an inline Path(...), read modes only
+        # (write modes belong to py.file-write).
+        - { pattern: "$PTH($DATA).open()" }
+        - { pattern: "$PTH($DATA).open($PRMODE, ...)" }
+        # Django FileResponse(file) / Starlette-FastAPI FileResponse(path). An in-memory
+        # buffer of request bytes is content, not a path.
+        - { pattern: "FileResponse($DATA, ...)", pattern-not: "FileResponse(io.BytesIO(...), ...)" }
+        - { pattern: "FileResponse(..., path=$DATA, ...)" }
+        - { pattern: "static.serve($DJRQ, $DATA, ...)" }
+        - { pattern: "django.views.static.serve($DJRQ, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "os.path.basename($X)" }
+        - { pattern: "secure_filename($X)" }
+        - { pattern: "werkzeug.utils.secure_filename($X)" }
+  - id: py.file-write
+    severity: high
+    languages: [python]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: User-controlled data selects the path of a file write
+    fix: Choose write destinations server-side; reduce any user-supplied name to its basename under a fixed directory.
+    constraints:
+      - { metavar: MODE, matches: "^['\"][wax]" }
+      # Depth phase 3: pathlib writes on the path object itself; Path.open() only on an
+      # inline Path(...) in a write mode; os.open with a write / create flag.
+      - { metavar: PTW, matches: "^(write_text|write_bytes)$" }
+      - { metavar: PWMODE, matches: "^['\"][wax]" }
+      - { metavar: PTH, matches: "^(pathlib\\.)?Path$" }
+      - { metavar: OSFL, matches: "\\bO_(WRONLY|RDWR|CREAT|TRUNC|APPEND)\\b" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "open($DATA, $MODE, ...)" }
+        - { pattern: "shutil.copyfile($S, $DATA)" }
+        - { pattern: "shutil.copy($S, $DATA, ...)" }
+        - { pattern: "shutil.move($S, $DATA)" }
+        - { pattern: "$DATA.$PTW(...)" }
+        - { pattern: "$PTH($DATA).open($PWMODE, ...)" }
+        - { pattern: "os.open($DATA, $OSFL, ...)" }
+        - { pattern: "os.rename($S, $DATA, ...)" }
+        - { pattern: "os.replace($S, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "os.path.basename($X)" }
+        - { pattern: "secure_filename($X)" }
+        - { pattern: "werkzeug.utils.secure_filename($X)" }
+  - id: py.file-upload-path
+    severity: high
+    languages: [python]
+    cwe: CWE-434
+    owasp: "A04:2021"
+    message: An uploaded file's client-supplied name selects where it is written
+    fix: Store uploads under a server-generated name, or at least the basename of the client name, inside a fixed directory.
+    # Own sources: the uploaded FILE objects (werkzeug FileStorage / Django UploadedFile);
+    # their client-supplied name reaches the path by containment. A bare $F.filename
+    # would match any object's own filename attribute.
+    inherit-sources: false
+    constraints:
+      - { metavar: MODE, matches: "^['\"][wax]" }
+    taint:
+      sources:
+        - { pattern: "request.files[$X]" }
+        - { pattern: "request.files.get($X)" }
+        - { pattern: "request.files.getlist($X)" }
+        - { pattern: "flask.request.files[$X]" }
+        - { pattern: "request.FILES[$X]" }
+        - { pattern: "request.FILES.get($X)" }
+      sinks:
+        - { pattern: "$F.save($DATA, ...)" }
+        - { pattern: "open($DATA, $MODE, ...)" }
+        - { pattern: "shutil.move($S, $DATA)" }
+      sanitizers:
+        - { pattern: "os.path.basename($X)" }
+        - { pattern: "secure_filename($X)" }
+        - { pattern: "werkzeug.utils.secure_filename($X)" }
+  - id: py.file-inclusion
+    severity: critical
+    languages: [python]
+    cwe: CWE-98
+    owasp: "A03:2021"
+    message: User-controlled data selects a module to load (code inclusion)
+    fix: Load modules only from a fixed allowlist keyed by the user's choice; never pass request data to require/import.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "importlib.import_module($DATA, ...)" }
+        - { pattern: "__import__($DATA, ...)" }
+        # Depth phase 3: runpy executes a script / module; spec_from_file_location
+        # picks the file a loader will execute (its second argument; the first is
+        # only the name the module is registered under).
+        - { pattern: "runpy.run_path($DATA, ...)" }
+        - { pattern: "runpy.run_module($DATA, ...)" }
+        - { pattern: "run_path($DATA, ...)" }
+        - { pattern: "importlib.util.spec_from_file_location($N, $DATA, ...)" }
+        - { pattern: "spec_from_file_location($N, $DATA, ...)" }
+  - id: py.xss
+    severity: high
+    languages: [python]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTML response without encoding (XSS)
+    fix: HTML-encode user data for its output context, or render it through an auto-escaping template.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "make_response($DATA, ...)" }
+        - { pattern: "HttpResponse($DATA, ...)" }
+        - { pattern: "Markup($DATA)" }
+        - { pattern: "mark_safe($DATA)" }
+        - { pattern: "format_html($DATA, ...)" }
+        # Depth phase 2: FastAPI / Starlette HTML responses (a plain Response only
+        # when its media_type is text/html).
+        - { pattern: "HTMLResponse($DATA, ...)" }
+        - { pattern: "HTMLResponse(content=$DATA, ...)" }
+        - { pattern: "Response($DATA, ..., media_type=$HTMLMT, ...)" }
+        - { pattern: "Response(content=$DATA, ..., media_type=$HTMLMT, ...)" }
+      sanitizers:
+        - { pattern: "escape($X)" }
+        - { pattern: "html.escape($X, ...)" }
+        - { pattern: "markupsafe.escape($X)" }
+        - { pattern: "bleach.clean($X, ...)" }
+        - { pattern: "conditional_escape($X)" }
+        # An auto-escaping template render is safe markup, whatever went into its context.
+        - { pattern: "render_to_string($T, ...)" }
+        - { pattern: "render_template($T, ...)" }
+    constraints:
+      - { metavar: HTMLMT, matches: "^[\"']text/html" }
+  - id: py.template-injection
+    severity: critical
+    languages: [python]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a server-side template (template injection)
+    fix: Never build template TEXT from user input; pass user data only as template variables.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "render_template_string($DATA, ...)" }
+        - { pattern: "Template($DATA, ...)" }
+        - { pattern: "$ENV.from_string($DATA, ...)" }
+        - { pattern: "Environment().from_string($DATA, ...)" }
+        - { pattern: "mako.template.Template($DATA, ...)" }
+        # Depth phase 1: Tornado with an attribute callee.
+        - { pattern: "tornado.template.Template($DATA, ...)" }
+        - { pattern: "template.Template($DATA, ...)" }
+  - id: py.ldap-injection
+    severity: high
+    languages: [python]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: User-controlled data is built into an LDAP search filter (LDAP injection)
+    fix: Escape filter values with the library's LDAP filter encoder before building the filter.
+    constraints:
+      - { metavar: CONN, matches: "([Cc]onn|[Ll]dap|[Cc]onnection)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$CONN.search_s($B, $S, $DATA, ...)" }
+        - { pattern: "$CONN.search_st($B, $S, $DATA, ...)" }
+        - { pattern: "$CONN.search($B, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "escape_filter_chars($X, ...)" }
+        - { pattern: "ldap.filter.escape_filter_chars($X, ...)" }
+  - id: py.xpath-injection
+    severity: high
+    languages: [python]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: User-controlled data is built into an XPath expression (XPath injection)
+    fix: Use XPath variables / parameterized expressions; never concatenate user input into the expression text.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$T.xpath($DATA, ...)" }
+        - { pattern: "etree.XPath($DATA, ...)" }
+        # Depth phase 1: xml.etree.ElementTree ElementPath on an element- or
+        # tree-named receiver (str.find is a substring search, not a query).
+        - { pattern: "$EL.find($DATA, ...)" }
+        - { pattern: "$EL.findall($DATA, ...)" }
+        - { pattern: "$EL.iterfind($DATA, ...)" }
+        - { pattern: "$EL.findtext($DATA, ...)" }
+    constraints:
+      # Not a bare `doc` / `soup`: BeautifulSoup's doc.find(tag) is a tag search.
+      - { metavar: EL, matches: "^(root|tree|dom|elem|element|node|\\w*_(root|tree|elem|element|node))$" }
+  - id: py.nosql-injection
+    severity: high
+    languages: [python]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data reaches a NoSQL query object (operator injection)
+    fix: Coerce query values to the expected scalar type (String/Number) and reject objects; never pass request bodies as filters.
+    # Own sources: only JSON bodies can carry operator objects ($ne, $gt); query-string values are strings.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "request.get_json()" }
+        - { pattern: "request.json" }
+        - { pattern: "json.loads(request.data)" }
+        - { pattern: "json.loads(request.body)" }
+      sinks:
+        - { pattern: "$COL.find($DATA, ...)" }
+        - { pattern: "$COL.find_one($DATA, ...)" }
+        - { pattern: "$COL.update_one($DATA, ...)" }
+        - { pattern: "$COL.delete_many($DATA, ...)" }
+        - { pattern: "$COL.count_documents($DATA, ...)" }
+        # Depth phase 1: MongoEngine raw query and keyword-expanded filters.
+        - { pattern: "$DOC.objects(..., __raw__=$DATA, ...)" }
+        - { pattern: "$DOC.objects(..., **$DATA, ...)" }
+      sanitizers:
+        - { pattern: "str($X)" }
+  - id: py.graphql-injection
+    severity: high
+    languages: [python]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data is concatenated into a GraphQL document (GraphQL injection)
+    fix: Keep the GraphQL document constant and pass user data as variables.
+    constraints:
+      - { metavar: S, matches: "[Ss]chema" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$S.execute($DATA, ...)" }
+        - { pattern: "graphql_sync($SC, $DATA, ...)" }
+        # Depth phase 1: Strawberry execute_sync (await schema.execute is the clause above).
+        - { pattern: "$S.execute_sync($DATA, ...)" }
+  - id: py.header-injection
+    severity: medium
+    languages: [python]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTTP response header (response splitting if the runtime does not reject CR/LF)
+    fix: Validate header values against the expected format and strip CR/LF; prefer framework APIs that encode values.
+    # $RESP must be named like a response: a plain dict and an outbound client
+    # session's .headers are not response headers.
+    constraints:
+      - { metavar: RESP, matches: "^([Rr]esp(onse)?\\w*|[Rr]es|r)$" }
+      - { metavar: N, matches: "^(?!.*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin)" }
+      - { metavar: RESPCLS, matches: "^\\w*Response$" }
+      # A headers= mapping whose only entry is Access-Control-Allow-Origin is
+      # py.cors-reflection's (as N excludes ACAO for the item-assignment sinks).
+      - { metavar: DATA, matches: "^(?!\\{\\s*[\"'][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin[\"']\\s*:[^,]*,?\\s*\\}$)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$RESP.headers[$N] = $DATA" }
+        - { pattern: "$RESP[$N] = $DATA" }
+        # Depth phase 1: FastAPI / Starlette Response(headers={...}) and
+        # MutableHeaders.append on a response-named receiver.
+        # A Python dict display cannot hold a bare `...`, so the whole
+        # headers= mapping is the sink (a constant mapping carries no taint).
+        - { pattern: "$RESPCLS(..., headers=$DATA, ...)" }
+        - { pattern: "$RESP.headers.append($N, $DATA)" }
+  - id: py.host-header-injection
+    severity: high
+    languages: [python]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: The request's Host header is used to build a link sent out-of-band (host header poisoning, e.g. password-reset links)
+    fix: Build absolute URLs from a configured base URL, never from the Host / X-Forwarded-Host header.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "request.get_host()" }
+        - { pattern: "request.host" }
+        - { pattern: "request.headers.get(\"Host\")" }
+        - { pattern: "request.META[\"HTTP_HOST\"]" }
+        - { pattern: "request.build_absolute_uri(...)" }
+        - { pattern: "request.host_url" }
+        - { pattern: "request.url_root" }
+      sinks:
+        - { pattern: "send_mail($S, $DATA, ...)" }
+        - { pattern: "EmailMessage($S, $DATA, ...)" }
+        - { pattern: "Message($S, ...)" }
+  - id: py.open-redirect
+    severity: medium
+    languages: [python]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: User-controlled value selects a redirect target (open redirect)
+    fix: Redirect only to relative paths or an allowlist of known hosts.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "redirect($DATA, ...)" }
+        - { pattern: "HttpResponseRedirect($DATA)" }
+        - { pattern: "HttpResponsePermanentRedirect($DATA)" }
+        # Depth phase 2: FastAPI / Starlette.
+        - { pattern: "RedirectResponse($DATA, ...)" }
+        - { pattern: "RedirectResponse(url=$DATA, ...)" }
+  - id: py.cors-reflection
+    severity: high
+    languages: [python]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)
+    fix: Compare the Origin against an allowlist and emit only allowlisted values.
+    inherit-sources: false
+    # $RESP must be named like a response: a plain dict and an outbound client
+    # session's .headers are not response headers.
+    constraints:
+      - { metavar: RESP, matches: "^([Rr]esp(onse)?\\w*|[Rr]es|r)$" }
+      - { metavar: N, matches: "[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin" }
+      - { metavar: RESPCLS, matches: "^\\w*Response$" }
+    taint:
+      sources:
+        - { pattern: "request.headers.get(\"Origin\")" }
+        - { pattern: "request.headers[\"Origin\"]" }
+        - { pattern: "request.META.get(\"HTTP_ORIGIN\")" }
+        - { pattern: "request.META[\"HTTP_ORIGIN\"]" }
+      sinks:
+        - { pattern: "$RESP.headers[$N] = $DATA" }
+        - { pattern: "$RESP[$N] = $DATA" }
+        # FastAPI / Starlette Response(headers={"Access-Control-Allow-Origin": origin}).
+        - { pattern: "$RESPCLS(..., headers={$N: $DATA}, ...)" }
+  - id: py.deserialization
+    severity: critical
+    languages: [python]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: Untrusted data is deserialized by an object-instantiating deserializer
+    fix: Deserialize untrusted input only with data-only formats (JSON) or type-restricted safe loaders.
+    # yaml.load WITHOUT a Loader argument: PyYAML < 5.1 constructs arbitrary objects (and >= 5.1 still warns).
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "pickle.loads($DATA, ...)" }
+        - { pattern: "pickle.load($DATA, ...)" }
+        - { pattern: "cPickle.loads($DATA, ...)" }
+        - { pattern: "marshal.loads($DATA)" }
+        - { pattern: "dill.loads($DATA, ...)" }
+        - { pattern: "shelve.open($DATA, ...)" }
+        - { pattern: "jsonpickle.decode($DATA, ...)" }
+        - { pattern: "yaml.unsafe_load($DATA)" }
+        - { pattern: "yaml.load($DATA)" }
+        - { pattern: "pandas.read_pickle($DATA, ...)" }
+  - id: py.xxe
+    severity: high
+    languages: [python]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: Untrusted XML is parsed with external-entity substitution enabled (XXE)
+    fix: Parse untrusted XML with entity substitution and DTD loading disabled (defusedxml / default libxml flags).
+    # lxml resolves entities by default; stdlib xml.etree does not expand external entities.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "lxml.etree.fromstring($DATA, ...)" }
+        - { pattern: "lxml.etree.parse($DATA, ...)" }
+        - { pattern: "lxml.etree.XML($DATA, ...)" }
+  - id: py.unsafe-reflection
+    severity: high
+    languages: [python]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: Untrusted data selects a class, method or function to invoke (unsafe reflection)
+    fix: Map user input to an allowlist of handlers; never resolve classes/methods by user-supplied name.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "getattr($O, $DATA, ...)" }
+        - { pattern: "globals()[$DATA]" }
+        - { pattern: "locals()[$DATA]" }
+        # Depth phase 3: operator.attrgetter / methodcaller, the NAME (first
+        # argument; methodcaller's later arguments are only call arguments).
+        - { pattern: "operator.attrgetter($DATA, ...)" }
+        - { pattern: "operator.methodcaller($DATA, ...)" }
+        - { pattern: "attrgetter($DATA, ...)" }
+        - { pattern: "methodcaller($DATA, ...)" }
+  - id: py.regex-injection
+    severity: medium
+    languages: [python]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a regular expression (ReDoS / regex injection)
+    fix: Escape user input before embedding it in a pattern (Pattern.quote / re.escape / QuoteMeta).
+    constraints:
+      - { metavar: RXFN, matches: "^(match|search|fullmatch|findall|finditer|split|splititer)$" }
+      - { metavar: RXSUB, matches: "^(sub|subn)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "re.compile($DATA, ...)" }
+        - { pattern: "re.match($DATA, ...)" }
+        - { pattern: "re.search($DATA, ...)" }
+        - { pattern: "re.fullmatch($DATA, ...)" }
+        - { pattern: "re.findall($DATA, ...)" }
+        - { pattern: "re.sub($DATA, ...)" }
+        - { pattern: "re.split($DATA, ...)" }
+        # Depth phase 1: the third-party regex module (same API surface).
+        # `regex` is also a common name for a compiled pattern, whose methods
+        # take the SUBJECT first: the module form needs the pattern plus a
+        # subject (plus a replacement for sub/subn), a compiled one does not.
+        - { pattern: "regex.compile($DATA, ...)" }
+        - { pattern: "regex.$RXFN($DATA, $SUBJ, ...)" }
+        - { pattern: "regex.$RXSUB($DATA, $REPL, $SUBJ, ...)" }
+      sanitizers:
+        - { pattern: "re.escape($X)" }
+        - { pattern: "regex.escape($X, ...)" }
+  - id: py.format-string
+    severity: medium
+    languages: [python]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: User-controlled data is used as a format string
+    fix: Use a constant format string and pass user data only as arguments.
+    # str.format on a user-supplied template can read attributes ({0.__class__.__init__.__globals__}).
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$DATA.format(...)" }
+        - { pattern: "$DATA.format_map(...)" }
+        # Depth phase 1: string.Formatter().format / vformat, the template as
+        # the first argument. format() is a common name (a Pygments HtmlFormatter's
+        # format(tokens, outfile), a number formatter's format(value)): only an
+        # inline string.Formatter() / Formatter() or a string-formatter name.
+        # vformat is string.Formatter's own: any formatter-named receiver.
+        - { pattern: "$FMTR.format($DATA, ...)" }
+        - { pattern: "$FMTV.vformat($DATA, ...)" }
+    constraints:
+      - { metavar: FMTR, matches: "^((string\\.)?Formatter\\(\\)|(str|string|template)_?formatter|fmt)$" }
+      - { metavar: FMTV, matches: "[Ff]ormatter" }
+  - id: py.sensitive-log
+    severity: low
+    languages: [python]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, SSN, card number) is written to a log (privacy violation)"
+    fix: Never log passwords, tokens or secrets; log only non-sensitive identifiers.
+    inherit-sources: false
+    constraints:
+      - { metavar: LV, matches: "^(debug|info|warning|warn|error|exception|critical)$" }
+      - { metavar: LOG, matches: "^(log|logger|LOG|LOGGER|_log|_logger|self\\.log(ger)?)$" }
+      - { metavar: SLOG, matches: "^(self\\.)?(slog|_slog|struct_?log(ger)?|bound_?log(ger)?)$" }
+    taint:
+      # A secret field taints its object, not the object's other fields (Plan 13).
+      field-reads-clean: true
+      sources:
+        - { pattern: "request.form[\"password\"]" }
+        - { pattern: "request.form.get(\"password\")" }
+        - { pattern: "request.args.get(\"password\")" }
+        - { pattern: "request.POST.get(\"password\")" }
+        - { pattern: "request.POST[\"password\"]" }
+        - { pattern: "request.json[\"password\"]" }
+        - { pattern: "request.form[\"passwd\"]" }
+        - { pattern: "request.form.get(\"passwd\")" }
+        - { pattern: "request.args.get(\"passwd\")" }
+        - { pattern: "request.POST.get(\"passwd\")" }
+        - { pattern: "request.POST[\"passwd\"]" }
+        - { pattern: "request.json[\"passwd\"]" }
+        - { pattern: "request.form[\"pwd\"]" }
+        - { pattern: "request.form.get(\"pwd\")" }
+        - { pattern: "request.args.get(\"pwd\")" }
+        - { pattern: "request.POST.get(\"pwd\")" }
+        - { pattern: "request.POST[\"pwd\"]" }
+        - { pattern: "request.json[\"pwd\"]" }
+        - { pattern: "request.form[\"pass\"]" }
+        - { pattern: "request.form.get(\"pass\")" }
+        - { pattern: "request.args.get(\"pass\")" }
+        - { pattern: "request.POST.get(\"pass\")" }
+        - { pattern: "request.POST[\"pass\"]" }
+        - { pattern: "request.json[\"pass\"]" }
+        - { pattern: "request.form[\"secret\"]" }
+        - { pattern: "request.form.get(\"secret\")" }
+        - { pattern: "request.args.get(\"secret\")" }
+        - { pattern: "request.POST.get(\"secret\")" }
+        - { pattern: "request.POST[\"secret\"]" }
+        - { pattern: "request.json[\"secret\"]" }
+        - { pattern: "request.form[\"token\"]" }
+        - { pattern: "request.form.get(\"token\")" }
+        - { pattern: "request.args.get(\"token\")" }
+        - { pattern: "request.POST.get(\"token\")" }
+        - { pattern: "request.POST[\"token\"]" }
+        - { pattern: "request.json[\"token\"]" }
+        - { pattern: "request.form[\"apiKey\"]" }
+        - { pattern: "request.form.get(\"apiKey\")" }
+        - { pattern: "request.args.get(\"apiKey\")" }
+        - { pattern: "request.POST.get(\"apiKey\")" }
+        - { pattern: "request.POST[\"apiKey\"]" }
+        - { pattern: "request.json[\"apiKey\"]" }
+        - { pattern: "request.form[\"api_key\"]" }
+        - { pattern: "request.form.get(\"api_key\")" }
+        - { pattern: "request.args.get(\"api_key\")" }
+        - { pattern: "request.POST.get(\"api_key\")" }
+        - { pattern: "request.POST[\"api_key\"]" }
+        - { pattern: "request.json[\"api_key\"]" }
+        - { pattern: "request.form[\"creditCard\"]" }
+        - { pattern: "request.form.get(\"creditCard\")" }
+        - { pattern: "request.args.get(\"creditCard\")" }
+        - { pattern: "request.POST.get(\"creditCard\")" }
+        - { pattern: "request.POST[\"creditCard\"]" }
+        - { pattern: "request.json[\"creditCard\"]" }
+        - { pattern: "request.form[\"ssn\"]" }
+        - { pattern: "request.form.get(\"ssn\")" }
+        - { pattern: "request.args.get(\"ssn\")" }
+        - { pattern: "request.POST.get(\"ssn\")" }
+        - { pattern: "request.POST[\"ssn\"]" }
+        - { pattern: "request.json[\"ssn\"]" }
+        - { pattern: "request.form[\"cvv\"]" }
+        - { pattern: "request.form.get(\"cvv\")" }
+        - { pattern: "request.args.get(\"cvv\")" }
+        - { pattern: "request.POST.get(\"cvv\")" }
+        - { pattern: "request.POST[\"cvv\"]" }
+        - { pattern: "request.json[\"cvv\"]" }
+        # Plan 12: property / getter reads NAMED like a secret or personal identifier (heuristic).
+        - { pattern: '$X.password' }
+        - { pattern: '$X.ssn' }
+        - { pattern: '$X.card_number' }
+        - { pattern: '$X.token' }
+        - { pattern: '$X.secret' }
+        - { pattern: '$X.api_key' }
+      sinks:
+        - { pattern: "logging.info(...)" }
+        - { pattern: "logging.debug(...)" }
+        - { pattern: "logging.warning(...)" }
+        - { pattern: "logging.error(...)" }
+        - { pattern: "$LOG.info(...)" }
+        - { pattern: "$LOG.debug(...)" }
+        - { pattern: "$LOG.warning(...)" }
+        - { pattern: "$LOG.error(...)" }
+        - { pattern: "print(...)" }
+        - { pattern: 'logging.$LV(...)' }
+        - { pattern: '$LOG.$LV(...)' }
+        - { pattern: '$LOG.exception(...)' }
+        - { pattern: '$LOG.critical(...)' }
+        # Depth phase 3: structlog. A secret passed as a keyword lands in the event
+        # dict; a logger bound with one (log = get_logger().bind(token=t)) is itself
+        # tainted, so every later call on it reports.
+        - { pattern: 'structlog.get_logger(...).$LV(...)' }
+        - { pattern: 'structlog.getLogger(...).$LV(...)' }
+        - { pattern: '$SLOG.$LV(...)' }
+      sanitizers:
+        # Masked / redacted / hashed before logging.
+        - { pattern: 'mask($X)' }
+        - { pattern: 'redact($X)' }
+        - { pattern: 'hashlib.sha256(...)' }
+        - { pattern: 'bcrypt.hashpw(...)' }
+        - { pattern: 'make_password(...)' }
+  - id: py.stacktrace-exposure
+    severity: low
+    languages: [python]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: An exception's stack trace / error detail is sent back to the client
+    fix: Log the detail server-side and return a generic error message.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "traceback.format_exc(...)" }
+        - { pattern: "traceback.format_exception(...)" }
+      sinks:
+        - { pattern: "jsonify($DATA, ...)" }
+        - { pattern: "jsonify(...)" }
+        - { pattern: "make_response($DATA, ...)" }
+        - { pattern: "HttpResponse($DATA, ...)" }
+        - { pattern: "JsonResponse($DATA, ...)" }
+        # Depth phase 2: FastAPI JSONResponse / HTTPException detail.
+        - { pattern: "JSONResponse($DATA, ...)" }
+        - { pattern: "JSONResponse(..., content=$DATA, ...)" }
+        - { pattern: "HTTPException(..., detail=$DATA, ...)" }
+        - { pattern: "HTTPException($CODE, $DATA, ...)" }
+  - id: py.weak-cipher
+    severity: high
+    languages: [python]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher / mode (DES, 3DES, RC2, RC4, Blowfish, ECB)"
+    fix: "Use AES-GCM (AESGCM, or AES.new(key, AES.MODE_GCM)) or ChaCha20-Poly1305 with a random nonce."
+    pattern-either:
+      - { pattern: "$C.new(...)" }
+      - { pattern: "$X.new($K, $MODE, ...)" }
+      - { pattern: "modes.ECB(...)" }
+      - { pattern: "algorithms.$ALG(...)" }
+      # Depth phase 4: pyDes (a pure-python DES / 3DES implementation only).
+      - { pattern: "pyDes.$PDC(...)" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)(DES3?|ARC[24]|Blowfish|CAST)$' }
+      - { metavar: PDC, matches: '^(des|triple_des)$' }
+      - { metavar: MODE, matches: '(^|\.)MODE_ECB$' }
+      - { metavar: ALG, matches: '^(TripleDES|Blowfish|ARC4|CAST5|IDEA|SEED)$' }
+  - id: py.static-iv
+    severity: medium
+    languages: [python]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector / nonce is a constant literal"
+    fix: "Generate a fresh IV per message (os.urandom / get_random_bytes) and send it alongside the ciphertext."
+    pattern-either:
+      - { pattern: "$C.new($K, $MODE, $IV, ...)" }
+      - { pattern: "$C.new($K, $MODE, iv=$IV, ...)" }
+      - { pattern: "$C.new($K, $MODE, nonce=$IV, ...)" }
+      - { pattern: "modes.$M($IV, ...)" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)(AES|DES3?|ARC2|Blowfish|CAST)$' }
+      - { metavar: IV, matches: '^([bB]?["'']|bytes\(\d)' }
+  - id: py.hardcoded-crypto-key
+    severity: high
+    languages: [python]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key material is hard-coded in source"
+    fix: "Load keys from a secret manager or the environment; never embed them in code."
+    pattern-either:
+      - { pattern: "$C.new($KEY, ...)" }
+      - { pattern: "Fernet($KEY)" }
+      - { pattern: "jwt.encode($P, $KEY, ...)" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)(AES|DES3?|ARC[24]|Blowfish|CAST|ChaCha20(_Poly1305)?|Salsa20|hmac)$' }
+      - { metavar: KEY, matches: '^[bB]?["'']' }
+  - id: py.insecure-random
+    severity: medium
+    languages: [python]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator produces a security-sensitive value (token, secret, key, session, OTP)"
+    fix: "Use the secrets module (secrets.token_hex / token_urlsafe / choice) for security-sensitive values."
+    pattern-either:
+      - { pattern: "random.$F(...)" }
+      # Depth phase 4: numpy's legacy global generator (Mersenne Twister), same
+      # security-context gate (in-function) as the stdlib random module.
+      - { pattern: "$NP.random.$NF(...)" }
+    constraints:
+      - { metavar: F, matches: '^(random|randint|randrange|choice|choices|getrandbits|sample|uniform|randbytes)$' }
+      - { metavar: NP, matches: '^(np|numpy)$' }
+      - { metavar: NF, matches: '^(randint|random_integers|bytes|choice|rand|random|random_sample|permutation)$' }
+    # "token" excludes NLP names (tokenize / tokenizer / tokenization, a
+    # `tokens` list): sample_tokens / tokenize_and_shuffle are not secrets;
+    # issuing tokens (generate_refresh_tokens, create_tokens) still is.
+    in-function: '([Tt]oken(?!i[sz]|s([^a-z]|$))|TOKEN(?!I[SZ]|S([^A-Z]|$))|([Cc]reate|[Gg]enerate|[Ii]ssue|[Nn]ew|[Rr]efresh|[Mm]ake|[Rr]otate)[A-Za-z_]*[Tt]okens|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|([Oo]tp|OTP)([A-Z_0-9]|$)|[Ss]ession_?([Ii]d|ID|[Tt]oken|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Tt]oken|[Cc]ode|[Pp]ass|[Ll]ink|[Kk]ey)|[Cc]aptcha|[Vv]erif(y|ication)_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)'
+  - id: py.cert-validation-disabled
+    severity: high
+    languages: [python]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or hostname validation is disabled: any man-in-the-middle is accepted"
+    fix: "Keep validation on; to trust a private CA, add it to the trust store / CA bundle instead."
+    pattern-either:
+      - { pattern: "$F(..., verify=False, ...)" }
+      - { pattern: "ssl._create_unverified_context(...)" }
+      - { pattern: "$CTX.check_hostname = False" }
+      - { pattern: "$CTX.verify_mode = ssl.CERT_NONE" }
+      # Depth phase 4: urllib3 pools with cert_reqs CERT_NONE.
+      - { pattern: "urllib3.$U3(..., cert_reqs=$CR, ...)" }
+      - { pattern: "$U3(..., cert_reqs=$CR, ...)" }
+      # Depth phase 4: aiohttp. ssl=False / verify_ssl=False on a request or a
+      # TCPConnector skips certificate validation. A request only on an inline
+      # ClientSession or the name bound by `async with ClientSession(...) as
+      # <name>` (other clients use ssl=False to mean plaintext, not unverified
+      # TLS; limit: a session stored in an attribute / passed in is a FN).
+      - { pattern: "aiohttp.ClientSession(...).$AM(..., ssl=False, ...)" }
+      - { pattern: "aiohttp.ClientSession(...).$AM(..., verify_ssl=False, ...)" }
+      - pattern: "$AS.$AM(..., ssl=False, ...)"
+        pattern-inside: ["async with aiohttp.ClientSession(...) as $AS:\n    ...", "async with ClientSession(...) as $AS:\n    ..."]
+      - pattern: "$AS.$AM(..., verify_ssl=False, ...)"
+        pattern-inside: ["async with aiohttp.ClientSession(...) as $AS:\n    ...", "async with ClientSession(...) as $AS:\n    ..."]
+      - { pattern: "aiohttp.TCPConnector(..., ssl=False, ...)" }
+      - { pattern: "aiohttp.TCPConnector(..., verify_ssl=False, ...)" }
+      - pattern: "TCPConnector(..., ssl=False, ...)"
+        file-contains: ["from aiohttp import $AIMP", "from aiohttp import $AIMP, ..."]
+      - pattern: "TCPConnector(..., verify_ssl=False, ...)"
+        file-contains: ["from aiohttp import $AIMP", "from aiohttp import $AIMP, ..."]
+    constraints:
+      # jwt.decode(..., verify=False) is py.jwt-unverified, not TLS.
+      - { metavar: F, matches: '^(?!(jwt|jose\.jwt)\.)' }
+      - { metavar: U3, matches: '^(PoolManager|ProxyManager|HTTPSConnectionPool|connection_from_url|proxy_from_url)$' }
+      - { metavar: CR, matches: '^(["'']CERT_NONE["'']|ssl\.CERT_NONE|CERT_NONE|["'']NONE["''])$' }
+      - { metavar: AM, matches: '^(get|post|put|patch|delete|head|options|request|ws_connect)$' }
+  - id: py.weak-tls-version
+    severity: high
+    languages: [python]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Obsolete SSL/TLS protocol version (SSLv2/v3, TLS 1.0/1.1) is enabled"
+    fix: "Require TLS 1.2 or newer."
+    pattern-either:
+      - { pattern: "ssl.$P" }
+      - { pattern: "ssl.TLSVersion.$V" }
+      # Depth phase 4: pyOpenSSL. A pinned obsolete method, or SSLv23_METHOD (negotiate
+      # any version) with no OP_NO_TLSv1 / minimum-version call in the function.
+      - { pattern: "SSL.Context(SSL.$OPM)" }
+      - { pattern: "OpenSSL.SSL.Context(OpenSSL.SSL.$OPM)" }
+      - pattern: "SSL.Context(SSL.SSLv23_METHOD)"
+        function-not-contains: ["SSL.OP_NO_TLSv1", "$C.set_min_proto_version(...)"]
+      - pattern: "OpenSSL.SSL.Context(OpenSSL.SSL.SSLv23_METHOD)"
+        function-not-contains: ["OpenSSL.SSL.OP_NO_TLSv1", "$C.set_min_proto_version(...)"]
+    constraints:
+      - { metavar: OPM, matches: '^(SSLv2|SSLv3|TLSv1|TLSv1_1)_METHOD$' }
+      - { metavar: P, matches: '^PROTOCOL_(TLSv1(_1)?|SSLv[23])$' }
+      - { metavar: V, matches: '^(TLSv1(_1)?|SSLv3)$' }
+  - id: py.cleartext-http
+    severity: low
+    languages: [python]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Request to a literal cleartext http:// URL (not loopback): traffic can be read or altered in transit"
+    fix: "Use https:// (and keep certificate validation on)."
+    pattern-either:
+      - { pattern: "requests.$M($URL, ...)" }
+      - { pattern: "httpx.$M($URL, ...)" }
+      - { pattern: "urllib.request.urlopen($URL, ...)" }
+      - { pattern: "urlopen($URL, ...)" }
+      # Depth phase 4: aiohttp, an inline ClientSession or the name bound by
+      # `async with aiohttp.ClientSession(...) as <name>`.
+      - { pattern: "aiohttp.ClientSession(...).$M($URL, ...)" }
+      - pattern: "$AHS.$M($URL, ...)"
+        pattern-inside: ["async with aiohttp.ClientSession(...) as $AHS:\n    ...", "async with ClientSession(...) as $AHS:\n    ..."]
+    constraints:
+      - { metavar: M, matches: '^(get|post|put|patch|delete|head|options)$' }
+      # Not loopback, and not the link-local cloud metadata endpoint (AWS / Azure,
+      # GCP) or the Android emulator's host alias 10.0.2.2: plain http by design.
+      - { metavar: URL, matches: '^[@bB]?["''`]http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"''`]|$))' }
+  - id: py.grpc-insecure
+    severity: medium
+    languages: [python]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server without transport security (plaintext)"
+    fix: "Use TLS channel/server credentials (and mTLS between services)."
+    pattern-either:
+      - { pattern: "grpc.insecure_channel(...)" }
+      - { pattern: "grpc.aio.insecure_channel(...)" }
+      - { pattern: "$S.add_insecure_port(...)" }
+  - id: py.insecure-cookie
+    severity: medium
+    languages: [python]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is created without HttpOnly or Secure (explicitly off, or left at an insecure default)"
+    fix: "Set Secure and HttpOnly (and SameSite) on session and auth cookies."
+    pattern-either:
+      - { pattern: "$R.set_cookie(..., secure=False, ...)" }
+      - { pattern: "$R.set_cookie(..., httponly=False, ...)" }
+      - { pattern: "SESSION_COOKIE_SECURE = False" }
+      - { pattern: "SESSION_COOKIE_HTTPONLY = False" }
+      - { pattern: "CSRF_COOKIE_SECURE = False" }
+      - { pattern: "$APP.config[$KEY] = False" }
+      # Plan 12: flag NOT set at all (the framework default is not HttpOnly).
+      - { pattern: '$R.set_cookie($K, $V, ...)', pattern-not: '$R.set_cookie(..., httponly=$H, ...)' }
+      # Depth phase 4: Starlette / FastAPI SessionMiddleware with https_only=False
+      # (the session cookie is sent over plain http).
+      - { pattern: "$APP.add_middleware(SessionMiddleware, ..., https_only=False, ...)" }
+      - { pattern: "Middleware(SessionMiddleware, ..., https_only=False, ...)" }
+      - { pattern: "SessionMiddleware(..., https_only=False, ...)" }
+    constraints:
+      - { metavar: V, matches: '^(?!None$|""$|''''$)' }
+      - { metavar: KEY, matches: '^["''](SESSION_COOKIE_(SECURE|HTTPONLY)|REMEMBER_COOKIE_(SECURE|HTTPONLY))["'']$' }
+  - id: py.cors-permissive
+    severity: medium
+    languages: [python]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin (wildcard or reflected), possibly with credentials"
+    fix: "Allow-list the exact origins that may call the API; never combine a wildcard/reflected origin with credentials."
+    pattern-either:
+      - { pattern: "CORS(..., supports_credentials=True, ...)" }
+      - { pattern: "CORS_ORIGIN_ALLOW_ALL = True" }
+      - { pattern: "CORS_ALLOW_ALL_ORIGINS = True" }
+      - { pattern: "$R.headers[$HN] = $HV" }
+      # Depth phase 2: FastAPI / Starlette CORSMiddleware, wildcard origin + credentials
+      # (either keyword order; add_middleware or a Middleware(...) list entry).
+      - { pattern: "$APP.add_middleware(CORSMiddleware, ..., allow_origins=$CO, ..., allow_credentials=True, ...)" }
+      - { pattern: "$APP.add_middleware(CORSMiddleware, ..., allow_credentials=True, ..., allow_origins=$CO, ...)" }
+      - { pattern: "Middleware(CORSMiddleware, ..., allow_origins=$CO, ..., allow_credentials=True, ...)" }
+      - { pattern: "Middleware(CORSMiddleware, ..., allow_credentials=True, ..., allow_origins=$CO, ...)" }
+    constraints:
+      - { metavar: CO, matches: '^\[\s*["'']\*["'']\s*,?\s*\]$' }
+      - { metavar: HN, matches: '^["''][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin["'']$' }
+      - { metavar: HV, matches: '^["'']\*["'']$' }
+  - id: py.clickjacking-disabled
+    severity: low
+    languages: [python]
+    cwe: CWE-1021
+    owasp: "A05:2021"
+    message: "Clickjacking protection (X-Frame-Options / frame-ancestors) is disabled"
+    fix: "Keep X-Frame-Options DENY/SAMEORIGIN or a CSP frame-ancestors directive."
+    pattern-either:
+      - { pattern: "X_FRAME_OPTIONS = $V" }
+      - { pattern: "@...\n@xframe_options_exempt\n@...\ndef $F(...):\n    ..." }
+      # Depth phase 2: Flask-Talisman with X-Frame-Options switched off. (A CSP with no
+      # frame-ancestors is not a disable: Talisman still sends X-Frame-Options SAMEORIGIN.)
+      - { pattern: "Talisman(..., frame_options=None, ...)" }
+    constraints:
+      - { metavar: V, matches: '^["'']ALLOWALL["'']$' }
+  - id: py.csrf-disabled
+    severity: high
+    languages: [python]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "CSRF protection is disabled"
+    fix: "Keep CSRF protection on for state-changing, cookie-authenticated endpoints."
+    pattern-either:
+      - { pattern: "@...\n@csrf_exempt\n@...\ndef $F(...):\n    ..." }
+      - { pattern: "csrf_exempt($VIEW)" }
+      - { pattern: "WTF_CSRF_ENABLED = False" }
+      - { pattern: "WTF_CSRF_CHECK_DEFAULT = False" }
+  - id: py.debug-enabled
+    severity: medium
+    languages: [python]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug mode / detailed error pages are enabled"
+    fix: "Disable debug mode and detailed error output in production (drive it from environment config)."
+    pattern-either:
+      - { pattern: "DEBUG = True" }
+      - { pattern: "$APP.run(..., debug=True, ...)" }
+      - { pattern: "$APP.debug = True" }
+      # Depth phase 5: FastAPI / Starlette return tracebacks to the client in debug mode.
+      - { pattern: "FastAPI(..., debug=True, ...)" }
+      - { pattern: "fastapi.FastAPI(..., debug=True, ...)" }
+      - { pattern: "Starlette(..., debug=True, ...)" }
+      - { pattern: "starlette.applications.Starlette(..., debug=True, ...)" }
+  - id: py.permissive-hosts
+    severity: low
+    languages: [python]
+    cwe: CWE-183
+    owasp: "A05:2021"
+    message: "Host allow-list accepts any host (*)"
+    fix: "List the exact host names the application serves."
+    pattern-either:
+      # Literal entries, one per quote style.
+      - { pattern: "ALLOWED_HOSTS = [..., \"*\", ...]" }
+      - { pattern: "ALLOWED_HOSTS = [..., '*', ...]" }
+      - { pattern: "$S.ALLOWED_HOSTS = [..., \"*\", ...]" }
+      - { pattern: "$S.ALLOWED_HOSTS = [..., '*', ...]" }
+      # Depth phase 5: Starlette / FastAPI TrustedHostMiddleware with a wildcard entry.
+      - { pattern: "$APP.add_middleware(TrustedHostMiddleware, ..., allowed_hosts=[..., \"*\", ...], ...)" }
+      - { pattern: "$APP.add_middleware(TrustedHostMiddleware, ..., allowed_hosts=[..., '*', ...], ...)" }
+      - { pattern: "Middleware(TrustedHostMiddleware, ..., allowed_hosts=[..., \"*\", ...], ...)" }
+      - { pattern: "Middleware(TrustedHostMiddleware, ..., allowed_hosts=[..., '*', ...], ...)" }
+  - id: py.autoescape-disabled
+    severity: medium
+    languages: [python]
+    cwe: CWE-116
+    owasp: "A03:2021"
+    message: "Output auto-escaping is disabled or bypassed for non-constant content"
+    fix: "Keep auto-escaping on; sanitize (e.g. DOMPurify / bleach) any HTML that must be rendered raw."
+    pattern-either:
+      - { pattern: "Environment(..., autoescape=False, ...)" }
+      - { pattern: "jinja2.Environment(..., autoescape=False, ...)" }
+      # Depth phase 5: Django templates — a standalone Engine, or the TEMPLATES OPTIONS dict.
+      - { pattern: "Engine(..., autoescape=False, ...)" }
+      - { pattern: "django.template.Engine(..., autoescape=False, ...)" }
+      - { pattern: "template.Engine(..., autoescape=False, ...)" }
+      # A dict entry pattern matches that entry in a dict of any size (python.ts declarationWrappers).
+      - { pattern: "\"autoescape\": False" }
+      - { pattern: "'autoescape': False" }
+  - id: py.jwt-unverified
+    severity: high
+    languages: [python]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (unsigned 'none' algorithm, unverified parse, or validation switched off)"
+    fix: "Verify the signature with a pinned algorithm and enforce expiry; never accept 'none'."
+    pattern-either:
+      - { pattern: "jwt.decode(..., options=$O, ...)" }
+      - { pattern: "jwt.decode(..., verify=False, ...)" }
+      - { pattern: "jwt.decode(..., algorithms=[..., \"none\", ...], ...)" }
+      - { pattern: "jwt.decode(..., algorithms=[..., 'none', ...], ...)" }
+      # Depth phase 4: Authlib. jwt.decode(token, key) checks the signature only;
+      # exp / nbf / iss are enforced by claims.validate(), so a function that never
+      # calls it trusts expired claims. JsonWebToken([... 'none' ...]) accepts unsigned tokens.
+      # Limit: per function only — validate() called in a helper the function
+      # hands the claims to (validate_claims(claims)) is not seen (FP).
+      - pattern: "jwt.decode($JT, $JK)"
+        file-contains: ["from authlib.jose import $AJ", "from authlib.jose import $AJ, ..."]
+        function-not-contains: ["$CL.validate(...)"]
+      - { pattern: "JsonWebToken([..., \"none\", ...], ...)" }
+      - { pattern: "JsonWebToken([..., 'none', ...], ...)" }
+    constraints:
+      - { metavar: O, matches: '["'']verify_(signature|exp)["'']\s*:\s*False' }
+  - id: py.xxe-enabled
+    severity: high
+    languages: [python]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: "XML parser is configured to resolve external entities / DTDs (XXE)"
+    fix: "Disallow DOCTYPE declarations and external entities (disallow-doctype-decl=true, DtdProcessing.Prohibit, resolve_entities=False)."
+    pattern-either:
+      - { pattern: "$E.XMLParser(..., resolve_entities=True, ...)" }
+      - { pattern: "XMLParser(..., resolve_entities=True, ...)" }
+      - { pattern: "$E.XMLParser(..., no_network=False, ...)" }
+      - { pattern: "XMLParser(..., no_network=False, ...)" }
+      - { pattern: "$P.setFeature($FEAT, True)" }
+      # Depth phase 3 (xml.dom.pulldom / any SAX parser): the feature by its URI, and 1 for True.
+      - { pattern: "$P.setFeature($FEAT, 1)" }
+    constraints:
+      - { metavar: FEAT, matches: 'feature_external_(ges|pes)|/sax/features/external-(general|parameter)-entities[''"]' }
+  - id: py.unsafe-yaml-load
+    severity: high
+    languages: [python]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "YAML is loaded with a loader that can construct arbitrary objects"
+    fix: "Use a safe loader (yaml.safe_load, SafeConstructor, the js-yaml default schema)."
+    pattern-either:
+      - { pattern: "yaml.load($X)" }
+      - { pattern: "yaml.load($X, Loader=$L)" }
+      - { pattern: "yaml.load($X, $L)" }
+      - { pattern: "yaml.load_all($X)" }
+      - { pattern: "yaml.load_all($X, Loader=$L)" }
+      - { pattern: "yaml.unsafe_load(...)" }
+      - { pattern: "yaml.unsafe_load_all(...)" }
+      - { pattern: "yaml.full_load(...)" }
+      - { pattern: "yaml.full_load_all(...)" }
+      # Depth phase 3: ruamel.yaml. YAML(typ="unsafe") builds arbitrary objects; the
+      # legacy module functions default to the unsafe Loader (YAML() round-trip and
+      # typ="safe" do not).
+      - { pattern: "YAML(..., typ=$RTYP, ...)" }
+      - { pattern: "ruamel.yaml.YAML(..., typ=$RTYP, ...)" }
+      - { pattern: "ruamel.yaml.load($X)" }
+      - { pattern: "ruamel.yaml.load($X, Loader=$L)" }
+      - { pattern: "ruamel.yaml.load_all($X)" }
+      - { pattern: "ruamel.yaml.load_all($X, Loader=$L)" }
+    constraints:
+      - { metavar: L, matches: '(^|\.)(Loader|UnsafeLoader|FullLoader)$' }
+      - { metavar: RTYP, matches: '^[''"]unsafe[''"]$' }
+  - id: py.insecure-tempfile
+    severity: medium
+    languages: [python]
+    cwe: CWE-377
+    owasp: "A01:2021"
+    message: "Temporary file with a predictable name or shared location (race / symlink attack)"
+    fix: "Create temp files atomically in a private directory (mkstemp, Files.createTempFile, os.CreateTemp, mkdtemp)."
+    pattern-either:
+      - { pattern: "tempfile.mktemp(...)" }
+      - { pattern: "os.tempnam(...)" }
+      - { pattern: "os.tmpnam(...)" }
+  - id: py.hardcoded-credential
+    severity: high
+    languages: [python]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from a secret manager or the environment; rotate the exposed value."
+    pattern-either:
+      - { pattern: "$N = $V" }
+      - { pattern: "$O.$N = $V" }
+      - { pattern: "$D[$N] = $V" }
+      - { pattern: "$F(..., $N=$V, ...)" }
+    constraints:
+      - { metavar: N, matches: '^["''`]?([A-Za-z0-9_$]*[_a-z0-9])?([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Pp]wd|PWD|[Ss]ecret|SECRET|[Ss]ecret_?[Kk]ey|SECRET_?KEY|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Kk]ey|ACCESS_?KEY|[Pp]rivate_?[Kk]ey|PRIVATE_?KEY)["''`]?$|^["''`]?[A-Za-z0-9_$]*[_a-z0-9]([Tt]oken|TOKEN)["''`]?$' }
+      # Not a placeholder (iac.secret-in-config / rb.hardcoded-credential shape:
+      # a ${...} / $VAR / {{...}} / %VAR% / <...> reference, ENC(...), vault:,
+      # changeme, password* / secret*, your_..., example..., xxx / *** runs,
+      # "not supplied / provided / set", true / false / null / none).
+      - { metavar: V, matches: '^[@bBrRuU]?["''`](?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|%\{.*\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|[Nn]ot[_-]?([Ss]upplied|[Pp]rovided|[Ss]et)|NOT[_-]?(SUPPLIED|PROVIDED|SET)|true|false|null|none)["''`]$)(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+  - id: py.plaintext-password-compare
+    severity: medium
+    languages: [python]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared in plaintext (stored or compared without a password hash)"
+    fix: "Store a slow salted hash (bcrypt/argon2/scrypt/PBKDF2) and compare with the library's verify function."
+    pattern-either:
+      - { pattern: "$U.$P == $X" }
+      - { pattern: "$X == $U.$P" }
+      - { pattern: "$U[$P] == $X" }
+      - { pattern: "$X == $U[$P]" }
+    constraints:
+      - { metavar: P, matches: '^["'']?([Pp]ass(word|wd)?|PASSWORD|[Pp]wd)["'']?$' }
+      - { metavar: X, matches: '^(?!["''`]{2}$)(?!(null|NULL|undefined|None|nil|nullptr)$)(?!.*([Hh]ash|[Dd]igest|md5|MD5|sha|SHA|[Bb]crypt|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|cpassword|[Pp]assword2|[Nn]ew[Pp]assword|[Oo]ld[Pp]assword))' }
+      - { metavar: U, matches: '^(?!(req|request|ctx\.request|params|form|\$_(POST|GET|REQUEST|COOKIE)|\$request|\$req)\b)' }
+  - id: py.mass-assignment
+    severity: medium
+    languages: [python]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: "Whole request object is bound to a model (mass assignment)"
+    fix: "Bind an explicit allow-list of fields (DTO, fillable/only, fields list)."
+    pattern-either:
+      - { pattern: "$M.objects.create(**$D)" }
+      - { pattern: "$Q.update(**$D)" }
+      - { pattern: "$M(**$D)" }
+      - { pattern: "fields = \"__all__\"" }
+      - { pattern: "fields = '__all__'" }
+    constraints:
+      - { metavar: D, matches: '^request\.(POST|GET|data|json|form|args|values)(\.dict\(\)|\.to_dict\(\))?$' }
+  - id: py.role-from-request
+    severity: high
+    languages: [python]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (role / admin / permissions) is set from request data"
+    fix: "Derive roles and privileges server-side from the authenticated principal and policy, never from the request."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$O.$F = $DATA" }
+        - { pattern: "$M.objects.create(..., role=$DATA, ...)" }
+        - { pattern: "$M.objects.create(..., is_admin=$DATA, ...)" }
+        - { pattern: "$M.objects.create(..., is_staff=$DATA, ...)" }
+        - { pattern: "$M.objects.create(..., is_superuser=$DATA, ...)" }
+        - { pattern: "$Q.update(..., role=$DATA, ...)" }
+        - { pattern: "$Q.update(..., is_admin=$DATA, ...)" }
+    constraints:
+      - { metavar: F, matches: '^([Ii]s_?[Aa]dmin|IS_ADMIN|[Aa]dmin|[Rr]oles?|[Pp]ermissions?|[Ii]s_?[Ss]taff|[Ii]s_?[Ss]uperuser|[Aa]uthorities|[Uu]ser_?[Rr]ole|[Aa]ccess_?[Ll]evel|[Pp]rivileges?)$' }
+  - id: py.unsafe-memory
+    severity: medium
+    languages: [python]
+    cwe: CWE-787
+    owasp: "A04:2021"
+    message: "Memory is read, written or allocated with an unchecked (request-controlled or pointer-arithmetic) size"
+    fix: "Bounds-check sizes and offsets; prefer safe, zero-initialised APIs."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "ctypes.memmove($D, $S, $DATA)" }
+        - { pattern: "ctypes.memset($D, $C, $DATA)" }
+        - { pattern: "ctypes.string_at($P, $DATA)" }
+  - id: py.redos
+    severity: medium
+    languages: [python]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS)"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier / RE2), and bound input length."
+    # Depth phase 1: the third-party regex module has the same API surface.
+    pattern-either:
+      - pattern: "re.$FN($RE, ...)"
+      - pattern: "regex.$FN($RE, ...)"
+    constraints:
+      - { metavar: FN, matches: '^(compile|match|search|fullmatch|sub|subn|split|findall|finditer)$' }
+      - { metavar: RE, matches: '^[@rRbBuU]*(["''`])(?:\\.|(?!\1).)*\1$' }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks: the author already guarded it.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+  - id: py.route-missing-authz
+    severity: medium
+    languages: [python]
+    cwe: CWE-862
+    owasp: "A01:2021"
+    message: "State-changing route has no authentication / authorization guard (heuristic: guard names on the route)"
+    fix: "Require an authenticated, authorized principal on the route (middleware, @PreAuthorize, [Authorize], login_required), or install it globally."
+    group:
+      by: project
+      title: "No global authorization guard: state-changing routes have none of their own"
+    # Limits (final review M3): a Django view's URL lives in urls.py, so its route path is the
+    # view NAME (`/<function>`, a generic CBV `/<Class>`) — path-not-matches judges that name, and
+    # findings on decorated Django views carry that path in their fingerprint (changed in depth
+    # phase 5). A class-based view's `post` method is not routed (only a generic CBV's `get`),
+    # so a CBV without an auth mixin that only handles POST is missed.
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|log-in|signin|sign-in|signup|sign-up|register|forgot|reset|password|health|public|webhook|callback|oauth|static|assets|favicon|ping|status|metrics|csrf|captcha|verify|confirm|activate|subscribe|contact|feedback|search|^/?$'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    # A global hook vetoes only when it looks like an auth check (by name / dependency).
+    unless-project-contains:
+      - "@...\n@$APP.before_request\n@...\ndef $F(...):\n    ..."
+      - '"django.contrib.auth.middleware.LoginRequiredMiddleware"'
+      - '''django.contrib.auth.middleware.LoginRequiredMiddleware'''
+      - 'APIRouter(..., dependencies=$D, ...)'
+      - 'FastAPI(..., dependencies=$D, ...)'
+      - '$APP.include_router($R, ..., dependencies=$D, ...)'
+    constraints:
+      - { metavar: F, matches: '([Aa]uth|[Ll]ogin|[Rr]equire|[Pp]rotect|[Pp]ermission|[Cc]heck_user|[Vv]erify)' }
+      - { metavar: D, matches: 'Depends\(\s*[\w.]*([Aa]uth|[Uu]ser|[Tt]oken|[Vv]erify|[Ll]ogin|[Cc]urrent|[Ss]ecurity)' }
+  - id: py.route-unauthenticated
+    severity: low
+    languages: [python]
+    cwe: CWE-306
+    owasp: "A07:2021"
+    message: "Sensitive-looking route (admin/account/profile...) is reachable without an authentication guard (heuristic)"
+    fix: "Guard the route with the framework's authentication middleware / annotation."
+    group:
+      by: project
+      title: "No global authentication: sensitive routes are reachable anonymously"
+    route:
+      methods: [GET]
+      path-matches: 'admin|account|settings|profile|internal|dashboard|manage|(^|/)users?(/|$)'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    # A global hook vetoes only when it looks like an auth check (by name / dependency).
+    unless-project-contains:
+      - "@...\n@$APP.before_request\n@...\ndef $F(...):\n    ..."
+      - '"django.contrib.auth.middleware.LoginRequiredMiddleware"'
+      - '''django.contrib.auth.middleware.LoginRequiredMiddleware'''
+      - 'APIRouter(..., dependencies=$D, ...)'
+      - 'FastAPI(..., dependencies=$D, ...)'
+      - '$APP.include_router($R, ..., dependencies=$D, ...)'
+    constraints:
+      - { metavar: F, matches: '([Aa]uth|[Ll]ogin|[Rr]equire|[Pp]rotect|[Pp]ermission|[Cc]heck_user|[Vv]erify)' }
+      - { metavar: D, matches: 'Depends\(\s*[\w.]*([Aa]uth|[Uu]ser|[Tt]oken|[Vv]erify|[Ll]ogin|[Cc]urrent|[Ss]ecurity)' }
+  - id: py.csrf-missing
+    severity: medium
+    languages: [python]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "State-changing route in a framework without built-in CSRF protection has no CSRF guard and the project installs none (heuristic)"
+    fix: "Install CSRF protection (csurf/lusca, Flask-WTF CSRFProtect, gorilla/csrf) or use same-site cookies plus a token check."
+    group:
+      by: project
+      title: "No global CSRF protection: state-changing routes validate no token"
+    route:
+      frameworks: [flask, flask-or-fastapi]
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: '(^|/)(api|rest|graphql|webhooks?)(/|$)|login'
+      requires-guard: 'csrf|xsrf|csurf|lusca|protect'
+    unless-project-contains:
+      - 'CSRFProtect(...)'
+  - id: py.rate-limit-missing
+    severity: low
+    languages: [python]
+    cwe: CWE-307
+    owasp: "A07:2021"
+    message: "Authentication route (login / reset / OTP) has no rate limit (heuristic: guard names and global limiters)"
+    fix: "Rate-limit and lock out repeated attempts on authentication routes."
+    group:
+      by: project
+      title: "No global rate limiter: authentication routes are unthrottled"
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|reset|forgot|otp|2fa|mfa|two-factor|verify-?account|recover'
+      requires-guard: 'rate|limit|throttle|slow_?down|brute'
+    unless-project-contains:
+      - 'Limiter(...)'
+      # django-axes (final review M2): its middleware or authentication backend in settings
+      # locks out repeated login failures project-wide.
+      - '"axes.middleware.AxesMiddleware"'
+      - '"axes.backends.AxesBackend"'
+      - '"axes.backends.AxesStandaloneBackend"'
+      - "'axes.middleware.AxesMiddleware'"
+      - "'axes.backends.AxesBackend'"
+      - "'axes.backends.AxesStandaloneBackend'"
+  - id: py.session-fixation
+    severity: medium
+    languages: [python]
+    cwe: CWE-384
+    owasp: "A07:2021"
+    message: "Login handler writes the session without regenerating its id (session fixation)"
+    fix: "Regenerate the session id at login (req.session.regenerate, session.cycle_key / clear, changeSessionId, session_regenerate_id)."
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|authenticate'
+      handler-contains:
+        - 'session[$K] = $V'
+        - '$R.session[$K] = $V'
+      handler-not-contains:
+        - 'session.clear()'
+        - '$R.session.cycle_key()'
+        - '$R.session.flush()'
+        - 'login($R, $U, ...)'
+        - 'session.regenerate()'
+  - id: py.idor-candidate
+    severity: medium
+    languages: [python]
+    cwe: CWE-639
+    owasp: "A01:2021"
+    message: "Route loads a record by a client-supplied id with no ownership / tenant check in the handler (IDOR candidate, heuristic)"
+    fix: "Scope the lookup to the current principal (owner / tenant filter) or authorize access to the loaded object."
+    group:
+      by: file
+      title: "Records loaded by client-supplied id without an ownership check"
+    route:
+      handler-contains:
+        - '$M.objects.get(pk=$ID)'
+        - '$M.objects.get(id=$ID)'
+        - 'get_object_or_404($M, pk=$ID)'
+        - 'get_object_or_404($M, id=$ID)'
+        - '$M.query.get($ID)'
+        - '$M.query.get_or_404($ID)'
+        # Plan 12: write-by-id (delete / update a record chosen by the client).
+        - '$M.objects.filter(pk=$ID).delete()'
+        - '$M.objects.filter(id=$ID).delete()'
+        - '$M.objects.filter(pk=$ID).update(...)'
+        - '$M.objects.filter(id=$ID).update(...)'
+        # Depth phase 5: SQLAlchemy session lookups by primary key (SESS / MODEL constrained below).
+        - '$SESS.get($MODEL, $ID)'
+        - '$SESS.query($MODEL).get($ID)'
+      handler-not-contains:
+        - 'request.user'
+        - 'current_user'
+        - '$X.user_id'
+        - '$X.owner'
+        - '$X.owner_id'
+        - 'g.user'
+    constraints:
+      # The SQLAlchemy session (`session`, `db.session`, `db_session`) and a
+      # CamelCase model class: never Flask's session.get("key", default) or a
+      # requests session.get(API_URL, ...).
+      - { metavar: SESS, matches: '^((self\.)?db\.)?(session|db_session)$' }
+      - { metavar: MODEL, matches: '^[A-Z][a-z]\w*$' }
+  - id: py.user-enumeration
+    severity: low
+    languages: [python]
+    cwe: CWE-204
+    owasp: "A07:2021"
+    message: "Login / reset handler returns a message that reveals whether the account exists (user enumeration, heuristic)"
+    fix: "Return one generic message (\"invalid credentials\") for unknown users and wrong passwords alike."
+    route:
+      path-matches: 'login|log-in|sign-?in(?!g)|forgot|reset|recover'
+      handler-contains:
+        - '"$MSG"'
+        - '''$MSG'''
+    constraints:
+      - { metavar: MSG, matches: '([Uu]ser|[Aa]ccount|[Ee]-?mail|[Uu]sername|[Ll]ogin)[^"''`]{0,24}([Nn]ot [Ff]ound|[Dd]oes(n''t| not) [Ee]xist|[Nn]ot [Rr]egistered|[Nn]ot [Ee]xist)|[Nn]o [Ss]uch ([Uu]ser|[Aa]ccount)|[Uu]nknown ([Uu]ser|[Ee]-?mail|[Aa]ccount|[Uu]sername)|[Ii]nvalid [Uu]sername(?! or)|[Nn]o [Aa]ccount' }
+  - id: py.toctou-file
+    severity: low
+    languages: [python]
+    cwe: CWE-367
+    owasp: "A04:2021"
+    message: "File is checked, then used by path in the same function (check-then-use race, TOCTOU)"
+    fix: "Open once and act on the handle (exclusive create flags: O_EXCL / 'x' / CreateNew), instead of checking the path first."
+    pattern-either:
+      - { pattern: 'open($P, ...)' }
+      - { pattern: 'os.remove($P)' }
+      - { pattern: 'os.unlink($P)' }
+      - { pattern: 'os.chmod($P, ...)' }
+      - { pattern: 'shutil.copy($P, ...)' }
+      - { pattern: 'shutil.move($P, ...)' }
+      # Depth phase 3: pathlib, checked and used on the same Path(p) or on the same
+      # path variable. open() only on an inline Path(...), and not exclusive create ('x').
+      - { pattern: '$PTH($P).open(...)', pattern-not: '$PTH($P).open($XM, ...)' }
+      - { pattern: '$PTH($P).open($PM, ...)' }
+      - { pattern: '$PTH($P).$PTU(...)' }
+      - { pattern: '$P.$PTU(...)' }
+    constraints:
+      - { metavar: PTH, matches: '^(pathlib\.)?Path$' }
+      - { metavar: PTU, matches: '^(write_text|write_bytes|read_text|read_bytes|unlink|chmod)$' }
+      - { metavar: PM, matches: '^[''"][rwa]' }
+    function-contains:
+      - 'os.path.exists($P)'
+      - 'os.path.isfile($P)'
+      - 'os.access($P, ...)'
+      - 'os.path.lexists($P)'
+      - 'Path($P).exists()'
+      - 'Path($P).is_file()'
+      - 'pathlib.Path($P).exists()'
+      - 'pathlib.Path($P).is_file()'
+      - '$P.exists()'
+      - '$P.is_file()'
+  - id: py.unkeyed-header-reflection
+    severity: low
+    languages: [python]
+    cwe: CWE-444
+    owasp: "A05:2021"
+    message: "An unkeyed forwarding header (X-Forwarded-Host, X-Original-URL...) is reflected into the response (cache poisoning / link poisoning)"
+    fix: "Build absolute URLs from configuration, not request headers; strip or allow-list forwarding headers at the proxy."
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: 'request.headers["X-Forwarded-Host"]' }
+        - { pattern: 'request.headers[''X-Forwarded-Host'']' }
+        - { pattern: 'request.headers.get("X-Forwarded-Host", ...)' }
+        - { pattern: 'request.headers.get(''X-Forwarded-Host'', ...)' }
+        - { pattern: 'request.headers["X-Forwarded-Proto"]' }
+        - { pattern: 'request.headers[''X-Forwarded-Proto'']' }
+        - { pattern: 'request.headers.get("X-Forwarded-Proto", ...)' }
+        - { pattern: 'request.headers.get(''X-Forwarded-Proto'', ...)' }
+        - { pattern: 'request.headers["X-Forwarded-Prefix"]' }
+        - { pattern: 'request.headers[''X-Forwarded-Prefix'']' }
+        - { pattern: 'request.headers.get("X-Forwarded-Prefix", ...)' }
+        - { pattern: 'request.headers.get(''X-Forwarded-Prefix'', ...)' }
+        - { pattern: 'request.headers["X-Original-URL"]' }
+        - { pattern: 'request.headers[''X-Original-URL'']' }
+        - { pattern: 'request.headers.get("X-Original-URL", ...)' }
+        - { pattern: 'request.headers.get(''X-Original-URL'', ...)' }
+        - { pattern: 'request.headers["X-Rewrite-URL"]' }
+        - { pattern: 'request.headers[''X-Rewrite-URL'']' }
+        - { pattern: 'request.headers.get("X-Rewrite-URL", ...)' }
+        - { pattern: 'request.headers.get(''X-Rewrite-URL'', ...)' }
+        - { pattern: 'request.headers["X-Host"]' }
+        - { pattern: 'request.headers[''X-Host'']' }
+        - { pattern: 'request.headers.get("X-Host", ...)' }
+        - { pattern: 'request.headers.get(''X-Host'', ...)' }
+        - { pattern: 'request.headers["X-Forwarded-Server"]' }
+        - { pattern: 'request.headers[''X-Forwarded-Server'']' }
+        - { pattern: 'request.headers.get("X-Forwarded-Server", ...)' }
+        - { pattern: 'request.headers.get(''X-Forwarded-Server'', ...)' }
+        - { pattern: 'request.META["HTTP_X_FORWARDED_HOST"]' }
+        - { pattern: 'request.META[''HTTP_X_FORWARDED_HOST'']' }
+        - { pattern: 'request.META.get("HTTP_X_FORWARDED_HOST", ...)' }
+        - { pattern: 'request.META.get(''HTTP_X_FORWARDED_HOST'', ...)' }
+        - { pattern: 'request.META["HTTP_X_FORWARDED_PROTO"]' }
+        - { pattern: 'request.META[''HTTP_X_FORWARDED_PROTO'']' }
+        - { pattern: 'request.META.get("HTTP_X_FORWARDED_PROTO", ...)' }
+        - { pattern: 'request.META.get(''HTTP_X_FORWARDED_PROTO'', ...)' }
+        - { pattern: 'request.META["HTTP_X_FORWARDED_PREFIX"]' }
+        - { pattern: 'request.META[''HTTP_X_FORWARDED_PREFIX'']' }
+        - { pattern: 'request.META.get("HTTP_X_FORWARDED_PREFIX", ...)' }
+        - { pattern: 'request.META.get(''HTTP_X_FORWARDED_PREFIX'', ...)' }
+        - { pattern: 'request.META["HTTP_X_ORIGINAL_URL"]' }
+        - { pattern: 'request.META[''HTTP_X_ORIGINAL_URL'']' }
+        - { pattern: 'request.META.get("HTTP_X_ORIGINAL_URL", ...)' }
+        - { pattern: 'request.META.get(''HTTP_X_ORIGINAL_URL'', ...)' }
+        - { pattern: 'request.META["HTTP_X_REWRITE_URL"]' }
+        - { pattern: 'request.META[''HTTP_X_REWRITE_URL'']' }
+        - { pattern: 'request.META.get("HTTP_X_REWRITE_URL", ...)' }
+        - { pattern: 'request.META.get(''HTTP_X_REWRITE_URL'', ...)' }
+        - { pattern: 'request.META["HTTP_X_HOST"]' }
+        - { pattern: 'request.META[''HTTP_X_HOST'']' }
+        - { pattern: 'request.META.get("HTTP_X_HOST", ...)' }
+        - { pattern: 'request.META.get(''HTTP_X_HOST'', ...)' }
+        - { pattern: 'request.META["HTTP_X_FORWARDED_SERVER"]' }
+        - { pattern: 'request.META[''HTTP_X_FORWARDED_SERVER'']' }
+        - { pattern: 'request.META.get("HTTP_X_FORWARDED_SERVER", ...)' }
+        - { pattern: 'request.META.get(''HTTP_X_FORWARDED_SERVER'', ...)' }
+      sinks:
+        - { pattern: 'redirect($DATA, ...)' }
+        - { pattern: 'HttpResponse($DATA, ...)' }
+        - { pattern: 'HttpResponseRedirect($DATA)' }
+        - { pattern: 'make_response($DATA, ...)' }
+        - { pattern: '$R.headers[$N] = $DATA' }
+  - id: py.websocket-origin
+    severity: high
+    languages: [python]
+    cwe: CWE-1385
+    owasp: "A01:2021"
+    message: "WebSocket server accepts connections from any origin (cross-site WebSocket hijacking)"
+    fix: "Verify the Origin header (verifyClient / AllowedHostsOriginValidator) against an allow-list."
+    pattern-either:
+      - { pattern: "ProtocolTypeRouter($D)" }
+      # Depth phase 2: the websockets library's serve() with no origins= allow-list.
+      - { pattern: "websockets.serve(...)", pattern-not: "websockets.serve(..., origins=$O, ...)" }
+      - { pattern: "websockets.server.serve(...)", pattern-not: "websockets.server.serve(..., origins=$O, ...)" }
+      - { pattern: "websockets.asyncio.server.serve(...)", pattern-not: "websockets.asyncio.server.serve(..., origins=$O, ...)" }
+    constraints:
+      - { metavar: D, matches: '["'']websocket["'']' }
+      - { metavar: D, matches: '^(?![\s\S]*OriginValidator)' }
+  - id: py.zip-slip
+    severity: high
+    languages: [python]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Resolve the target path, canonicalise it and verify it stays under the extraction directory before writing; reject entries that escape it."
+    inherit-sources: false
+    constraints:
+      - { metavar: TFL, matches: '^([''"]fully_trusted[''"]|(tarfile\.)?fully_trusted_filter)$' }
+    function-not-contains:
+      - '$X.startswith($Y)'
+      - 'os.path.commonpath(...)'
+      - 'os.path.commonprefix(...)'
+      - '$P.is_relative_to(...)'
+      - '$P.relative_to(...)'
+    taint:
+      sources:
+        - { pattern: '$Z.namelist()' }
+        - { pattern: '$Z.infolist()' }
+        - { pattern: '$T.getmembers()' }
+        - { pattern: '$T.getnames()' }
+        # Depth phase 3: an opened tar archive, for extractall() below. (zipfile's
+        # extract / extractall drop '..' and absolute names themselves: not a source.)
+        - { pattern: 'tarfile.open(...)' }
+        - { pattern: 'tarfile.TarFile(...)' }
+        - { pattern: 'tarfile.TarFile.open(...)' }
+      sinks:
+        # Depth phase 3: TarFile.extractall with no extraction filter (or the
+        # fully_trusted one); filter="data" / "tar" rejects entries escaping the target.
+        - { pattern: '$T.extractall(...)', pattern-not: '$T.extractall(..., filter=$FL, ...)' }
+        - { pattern: '$T.extractall(..., filter=$TFL, ...)' }
+        - pattern: "with tarfile.open(...) as $TAR:\n    ...\n    $TAR.extractall(...)\n    ..."
+          pattern-not: "with tarfile.open(...) as $TAR:\n    ...\n    $TAR.extractall(..., filter=$FL, ...)\n    ..."
+        # (`with ... as tar` binds no taint, so the with block is the sink: reported at `with`.)
+        - { pattern: "with tarfile.open(...) as $TAR:\n    ...\n    $TAR.extractall(..., filter=$TFL, ...)\n    ..." }
+        - { pattern: 'os.path.join($D, $DATA)' }
+        - { pattern: 'open($DATA, ...)' }
+        - { pattern: 'pathlib.Path($D, $DATA)' }
+        - { pattern: 'Path($D, $DATA)' }
+        - { pattern: 'shutil.copyfileobj($S, open($DATA, ...))' }
+  - id: py.sql-injection-stored
+    severity: medium
+    languages: [python]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: "A value read back from the database is concatenated into SQL (second-order SQL injection; heuristic: every stored value is treated as untrusted)"
+    fix: "Bind stored values as query parameters too; validate identifiers (table / column names) against a strict allow-list before building SQL."
+    inherit-sources: false
+    function-not-contains:
+      - 're.fullmatch(...)'
+      - 're.match(...)'
+      - '$X.isidentifier()'
+    # $CUR.execute is a generic name: a GraphQL schema executor is not a cursor.
+    constraints:
+      - { metavar: CUR, matches: "^(?!.*([Ss]chema|[Gg]raph))" }
+    taint:
+      sources:
+        - { pattern: '$CUR.fetchone()' }
+        - { pattern: '$CUR.fetchall()' }
+        - { pattern: '$CUR.fetchmany(...)' }
+        - { pattern: '$M.objects.get(...)' }
+        - { pattern: '$M.objects.filter(...)' }
+        - { pattern: '$S.query(...).first()' }
+      sinks:
+        - { pattern: "$CUR.execute($DATA, ...)" }
+        # Django ORM raw() (Plan 6, Task 6, PyGoat ground-truthing): a
+        # two-hop attribute chain, distinct sink shape from the DB-API
+        # `$CUR.execute(...)` clause above. A single clause suffices, exactly
+        # as for execute() above: `...` is zero-or-more, so it covers both
+        # `$M.objects.raw($DATA)` and `$M.objects.raw($DATA, params)`.
+        - { pattern: "$M.objects.raw($DATA, ...)" }
+        - { pattern: "$CUR.executemany($DATA, ...)" }
+        - { pattern: "text($DATA)" }
+        - { pattern: "$QS.extra($DATA, ...)" }
+        - { pattern: "RawSQL($DATA, ...)" }
+  - id: py.connection-string-injection
+    severity: high
+    languages: [python]
+    cwe: CWE-99
+    owasp: "A03:2021"
+    message: "User-controlled data selects the database connection string or host (connection-string injection)"
+    fix: "Take connection strings from configuration or the environment; never build them from request data (allow-list any user-selectable target)."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: 'psycopg2.connect($DATA, ...)' }
+        - { pattern: 'pymysql.connect(..., host=$DATA, ...)' }
+        - { pattern: 'sqlite3.connect($DATA, ...)' }
+        - { pattern: 'create_engine($DATA, ...)' }
+        - { pattern: 'pyodbc.connect($DATA, ...)' }
+        # Depth phase 1: PyMongo MongoClient(uri) / MongoClient(host=...).
+        - { pattern: 'MongoClient($DATA, ...)' }
+        - { pattern: 'MongoClient(..., host=$DATA, ...)' }
+        - { pattern: 'pymongo.MongoClient($DATA, ...)' }
+        - { pattern: 'pymongo.MongoClient(..., host=$DATA, ...)' }
+  - id: py.entity-exposure
+    severity: low
+    languages: [python]
+    cwe: CWE-213
+    owasp: "A01:2021"
+    message: "Handler returns a persistence object directly instead of a response DTO (excessive data exposure, heuristic)"
+    fix: "Map the entity to a response DTO that carries only the fields the client needs."
+    pattern-either:
+      - { pattern: 'return JsonResponse(model_to_dict($O))' }
+      - { pattern: 'return JsonResponse(list($M.objects.values()), safe=False)' }
+      - { pattern: 'return JsonResponse(list($M.objects.all().values()), safe=False)' }
+      # DRF: a ModelSerializer exposing every model field.
+      - { pattern: 'fields = "__all__"', pattern-inside: ['class $S(serializers.ModelSerializer): ...', 'class $S(ModelSerializer): ...'] }
+      - { pattern: "fields = '__all__'", pattern-inside: ['class $S(serializers.ModelSerializer): ...', 'class $S(ModelSerializer): ...'] }
+      # Depth phase 3: a FastAPI route whose last statement returns an ORM query result
+      # (session.query(Model)...first() / .all()) with no response_model to filter it.
+      # Reported at the route decorator (a context operator stops at the function, so the
+      # decorator is part of the pattern).
+      - pattern: "@...\n@$APP.$RM(...)\n@...\ndef $F(...):\n    ...\n    return $EQ.$QF(...)"
+        pattern-not: "@...\n@$APP.$RM(..., response_model=$RMODEL, ...)\n@...\ndef $F(...):\n    ..."
+      - pattern: "@...\n@$APP.$RM(...)\n@...\nasync def $F(...):\n    ...\n    return $EQ.$QF(...)"
+        pattern-not: "@...\n@$APP.$RM(..., response_model=$RMODEL, ...)\n@...\nasync def $F(...):\n    ..."
+    constraints:
+      - { metavar: RM, matches: '^(get|post|put|patch|delete|api_route)$' }
+      - { metavar: EQ, matches: '^[\w.]+\.query\([A-Z]\w*\)(\.(filter|filter_by|order_by|options|join|where)\([^()]*(\([^()]*\)[^()]*)*\))*$' }
+      - { metavar: QF, matches: '^(first|one|one_or_none|all|get|scalar)$' }
+  - id: py.sensitive-field-serialized
+    severity: medium
+    languages: [python]
+    cwe: CWE-200
+    owasp: "A01:2021"
+    message: "A model field holding a secret (password, token, API key, SSN, PIN) is serialized to clients: it carries no serializer-exclusion marker (heuristic)"
+    fix: "Exclude the field from serialization (@JsonIgnore, [JsonIgnore], json:\"-\", $hidden, select: false) or keep it off response models."
+    # A pydantic response model: input / create / internal models carry passwords legitimately.
+    # (Depth phase 3: the pydantic context moved from the rule onto its two entries, so the
+    # marshmallow / DRF entries below are not filtered by it.)
+    pattern-either:
+      - { pattern: '$F: $T', pattern-inside: ['class $C(BaseModel): ...'] }
+      - { pattern: '$F: $T = $V', pattern-inside: ['class $C(BaseModel): ...'] }
+      # Depth phase 3: a marshmallow schema field named like a secret that is dumped
+      # (no load_only=True on the field, no load_only in the schema's Meta).
+      - pattern: '$F = fields.$MFT(...)'
+        pattern-not: '$F = fields.$MFT(..., load_only=True, ...)'
+        pattern-inside: ['class $C(Schema): ...', 'class $C(ma.Schema): ...', 'class $C(marshmallow.Schema): ...', 'class $C(SQLAlchemyAutoSchema): ...', 'class $C(ma.SQLAlchemyAutoSchema): ...', 'class $C(SQLAlchemySchema): ...', 'class $C(ma.SQLAlchemySchema): ...']
+        pattern-not-inside: ["class $C($B):\n    ...\n    class Meta:\n        ...\n        load_only = $MLO\n        ...\n    ..."]
+      # Depth phase 3: a DRF ModelSerializer whose Meta.fields names a secret field that is
+      # neither write_only through extra_kwargs nor declared write_only on the serializer.
+      - pattern: 'fields = [..., $PF, ...]'
+        pattern-inside: ['class $S(serializers.ModelSerializer): ...', 'class $S(ModelSerializer): ...']
+        pattern-not-inside: ["class Meta:\n    ...\n    extra_kwargs = $EK\n    ...", "class $S($B):\n    ...\n    $PW = serializers.$SFT(..., write_only=True, ...)\n    ..."]
+      - pattern: 'fields = (..., $PF, ...)'
+        pattern-inside: ['class $S(serializers.ModelSerializer): ...', 'class $S(ModelSerializer): ...']
+        pattern-not-inside: ["class Meta:\n    ...\n    extra_kwargs = $EK\n    ...", "class $S($B):\n    ...\n    $PW = serializers.$SFT(..., write_only=True, ...)\n    ..."]
+    constraints:
+      - { metavar: F, matches: '^(?:[Pp]assword(?:_?[Hh]ash|_?[Ss]alt)?|(?:hashed_|Hashed)[Pp]assword|[Ss]ecret|[Aa]pi_?[Kk]ey|[Ss]sn|SSN|[Pp]in|PIN)$' }
+      - { metavar: C, matches: '^(?!.*(Create|Update|In|Input|Request|Login|Register|Form|Base|InDB|Credentials)$)' }
+      - { metavar: PF, matches: '^[''"](?:password(?:_?hash|_?salt)?|hashed_password|secret|api_?key|ssn|pin)[''"]$' }
+  - id: py.unbounded-read
+    severity: low
+    languages: [python]
+    cwe: CWE-400
+    owasp: "A04:2021"
+    message: "The whole request body is read into memory with no size limit (Flask without MAX_CONTENT_LENGTH, Django request.read(), Starlette request.body())"
+    fix: "Set app.config['MAX_CONTENT_LENGTH'] (Flask rejects larger bodies with 413); in Django / Starlette read request.body under DATA_UPLOAD_MAX_MEMORY_SIZE or check Content-Length / read in bounded chunks."
+    pattern-either:
+      - { pattern: "request.get_data(...)" }
+      - { pattern: "request.stream.read()" }
+      # Depth phase 5: Django's request.read() / readlines() bypass
+      # DATA_UPLOAD_MAX_MEMORY_SIZE (only request.body enforces it); a view takes `request` first.
+      - { pattern: "request.read()", pattern-inside: ["def $F(request, ...):\n    ..."] }
+      - { pattern: "request.readlines()", pattern-inside: ["def $F(request, ...):\n    ..."] }
+      # Depth phase 5: Starlette / FastAPI enforce no body size limit at all.
+      - pattern: "await request.body()"
+        function-not-contains: ['request.headers.get("content-length", ...)', "request.headers.get('content-length', ...)",'request.headers["content-length"]', "request.headers['content-length']"]
+    unless-project-contains:
+      - '$APP.config["MAX_CONTENT_LENGTH"] = $V'
+      - "MAX_CONTENT_LENGTH = $V"
+      - "$APP.config['MAX_CONTENT_LENGTH'] = $V"
+      - "$APP.config.update(..., MAX_CONTENT_LENGTH=$V, ...)"
+      - "$APP.config.from_mapping(..., MAX_CONTENT_LENGTH=$V, ...)"
+  - id: py.tainted-allocation
+    severity: medium
+    languages: [python]
+    cwe: CWE-770
+    owasp: "A04:2021"
+    message: User-controlled size drives a memory allocation or repetition (resource exhaustion)
+    fix: Clamp user-supplied sizes to a fixed maximum before allocating.
+    constraints:
+      # Repetition of a literal list / string; a numeric product is arithmetic, not allocation.
+      - { metavar: S, matches: "^(\\[.*\\]|[bBrRuU]*[\"'].*[\"'])$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$S * $DATA" }
+        - { pattern: "os.urandom($DATA)" }
+        - { pattern: "secrets.token_bytes($DATA)" }
+        - { pattern: "secrets.token_hex($DATA)" }
+        # Depth phase 5: zero-filled buffers sized by the request. bytes(x) / bytearray(x)
+        # also COPY a str / bytes payload (bounded by the body), so the size must come
+        # through int(): inline, or a variable the function assigns from int(...).
+        - { pattern: "bytearray(int($DATA))" }
+        - { pattern: "bytes(int($DATA))" }
+        - { pattern: "bytearray($DATA)", function-contains: ["$DATA = int(...)"] }
+        - { pattern: "bytes($DATA)", function-contains: ["$DATA = int(...)"] }
+        - { pattern: "array.array($T, $INIT) * $DATA" }
+      sanitizers:
+        - { pattern: "min($X, ...)" }

@@ -1,0 +1,1467 @@
+# Shared source set (Plan 7 Task 2): every taint rule in this pack inherits
+# these (a rule opts out with `inherit-sources: false`). Rules list only what is
+# specific to them — sinks, sanitizers, and (java) parameter-annotation sources,
+# which extends-sources cannot carry.
+extends-sources:
+  languages: [kotlin]
+  sources:
+    # `intent.extras?.getString($X)`: PROBED, not guessed (Plan 5) — kotlin's `?.`
+    # safe-call token is ANONYMOUS in this grammar, so the pattern's shape is
+    # identical to a plain `.` call and the `?` is cosmetic, not load-bearing.
+    - { pattern: "intent.getStringExtra($X)" }
+    - { pattern: "intent.data" }
+    - { pattern: "intent.dataString" }
+    - { pattern: "intent.extras?.getString($X)" }
+    - { pattern: "request.getParameter($X)" }
+    - { pattern: "request.getHeader($X)" }
+    - { pattern: "request.getInputStream()" }
+    - { pattern: "call.parameters[$X]" }
+    - { pattern: "call.receiveText()" }
+rules:
+  - id: kt.cmd-injection
+    severity: critical
+    languages: [kotlin]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    # argv policy (depth phase 1 ruling): a tainted program, shell command line OR argv entry
+    # is reported (an argv entry is argument injection, CWE-88 class), as py.cmd-injection.
+    message: "User-controlled data reaches process execution (program, shell command line or an argv entry: argument injection)"
+    fix: Do not execute user-derived strings; validate against an allowlist.
+    constraints:
+      # `.command(...)` is a generic name: only a ProcessBuilder (constructed inline or a local named like one).
+      - { metavar: PB, matches: "^(ProcessBuilder\\(.*\\)|pb|[a-z]*[Pp]rocessBuilder|[a-z]*[Pp]rocBuilder)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Runtime.getRuntime().exec($DATA)" }
+        # Depth phase 1: ProcessBuilder(argv...) / ProcessBuilder(listOf(...)) / .command(...). A sink's
+        # `..., $DATA, ...` binds only the first split (schema.ts), so each leading position is its own entry.
+        - { pattern: "ProcessBuilder($DATA, ...)" }
+        - { pattern: "ProcessBuilder($A0, $DATA, ...)" }
+        - { pattern: "ProcessBuilder($A0, $A1, $DATA, ...)" }
+        - { pattern: "ProcessBuilder($A0, $A1, $A2, $DATA, ...)" }
+        - { pattern: "$PB.command($DATA, ...)" }
+        - { pattern: "$PB.command($A0, $DATA, ...)" }
+        - { pattern: "$PB.command($A0, $A1, $DATA, ...)" }
+        - { pattern: "$PB.command($A0, $A1, $A2, $DATA, ...)" }
+  - id: kt.sql-injection
+    severity: critical
+    languages: [kotlin]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: User-controlled data reaches a raw SQL query
+    fix: Use parameterized queries / Room instead of rawQuery concatenation.
+    constraints:
+      # $STMT.execute* are generic names: a GraphQL / schema executor is not a statement (as java).
+      - { metavar: STMT, matches: "^(?!.*([Gg]raph[Qq][Ll]|[Gg]ql|[Ss]chema))" }
+      # $JDBC query*/update are generic names: only a receiver whose LAST name is a JdbcTemplate's
+      # (as java, FP tuning R2): `restTemplate` / `transactionTemplate` update(...) is not SQL. The
+      # name may be a getter call, a `(bean as JdbcTemplate)` cast, `!!`, or be followed by a lookup.
+      - { metavar: JDBC, matches: '(?<![\w$])(?:\(\s*[\w$.]+\s+as\??\s+(?:[\w$]+\.)*\w*[Jj][Dd][Bb][Cc]\w*\??\s*\)|(?:\w*[Jj][Dd][Bb][Cc]\w*|(?!(?:[Rr]est|[Tt]ransaction|[Mm]ongo|[Rr]eactiveMongo|[Rr]edis|[Ss]tringRedis|[Kk]afka|[Jj]ms|[Rr]abbit|[Aa]mqp|[Ee]lasticsearch|[Rr]etry|[Ww]eb[Ss]ervice)Template(?![\w$]))\w*[Tt]emplate)(?:\s*\([^()]*\))?)(?:!!)?(?:\s*(?:\??\.\s*get\s*\([^()]*\)|\[[^\]]*\]))*(?:!!)?\s*$' }
+      # Exposed: exec on the current transaction or a receiver named like one.
+      - { metavar: TX, matches: "^(TransactionManager\\.current\\(\\)|tx|[a-z]*Transaction|transaction)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$DB.rawQuery($DATA, ...)" }
+        - { pattern: "$DB.execSQL($DATA, ...)" }
+        - { pattern: "$STMT.executeQuery($DATA)" }
+        - { pattern: "$STMT.execute($DATA)" }
+        - { pattern: "$STMT.executeUpdate($DATA)" }
+        - { pattern: "$CONN.prepareStatement($DATA, ...)" }
+        - { pattern: "$EM.createNativeQuery($DATA, ...)" }
+        - { pattern: "$EM.createQuery($DATA, ...)" }
+        # Depth phase 1: Spring JdbcTemplate.
+        - { pattern: "$JDBC.query($DATA, ...)" }
+        - { pattern: "$JDBC.queryForObject($DATA, ...)" }
+        - { pattern: "$JDBC.queryForList($DATA, ...)" }
+        - { pattern: "$JDBC.queryForMap($DATA, ...)" }
+        - { pattern: "$JDBC.update($DATA, ...)" }
+        - { pattern: "$JDBC.batchUpdate($DATA, ...)" }
+        # Depth phase 1: Room SimpleSQLiteQuery (handed to a @RawQuery DAO).
+        - { pattern: "SimpleSQLiteQuery($DATA, ...)" }
+        # Depth phase 1: JetBrains Exposed raw exec. A bare `exec(...)` is the Transaction
+        # receiver only inside `transaction { }` (anywhere else it is some project function
+        # named exec), so the bare form is matched as the whole block — reported at the
+        # `transaction {` line. Limit: an exec nested deeper than the block's own statements
+        # (inside an if / loop in the block) is not matched.
+        - { pattern: "$TX.exec($DATA, ...)" }
+        - { pattern: "transaction {\n...\nexec($DATA, ...)\n...\n}" }
+        - { pattern: "transaction {\n...\nval $V = $DATA\n...\nexec($V, ...)\n...\n}" }
+  - id: kt.webview-code-loading
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-749
+    owasp: "A03:2021"
+    message: User-controlled data reaches WebView code loading
+    fix: Never load user-derived URLs or scripts into a WebView; validate scheme and host.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$WV.loadUrl($DATA)" }
+        - { pattern: "$WV.evaluateJavascript($DATA, ...)" }
+  - id: kt.weak-hash-md5
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: MD5 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: "$C.getInstance($A, ...)" }
+      # Depth phase 4: Apache Commons Codec DigestUtils (receiver gated to DigestUtils).
+      - { pattern: "$DU.$DM(...)" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)MessageDigest$' }
+      - { metavar: A, matches: '^"[Mm][Dd][245]"$' }
+      - { metavar: DU, matches: '^(org\.apache\.commons\.codec\.digest\.)?DigestUtils$' }
+      - { metavar: DM, matches: '^(md5|md5Hex|getMd5Digest|md2|md2Hex|getMd2Digest)$' }
+  - id: kt.ssrf
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: User-controlled URL is fetched (SSRF / arbitrary request)
+    fix: Fetch only allowlisted hosts; never build a request URL from untrusted input.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "URL($DATA)" }
+        - { pattern: "Request.Builder().url($DATA)" }
+        # Depth phase 2: Ktor HttpClient (get / post / ... are generic names: receiver-gated by KC).
+        - { pattern: "$KC.get($DATA, ...)" }
+        - { pattern: "$KC.post($DATA, ...)" }
+        - { pattern: "$KC.put($DATA, ...)" }
+        - { pattern: "$KC.delete($DATA, ...)" }
+        - { pattern: "$KC.patch($DATA, ...)" }
+        - { pattern: "$KC.head($DATA, ...)" }
+        - { pattern: "$KC.request($DATA, ...)" }
+        - { pattern: "$KC.prepareGet($DATA, ...)" }
+        - { pattern: "$KC.preparePost($DATA, ...)" }
+        - { pattern: "$KC.prepareRequest($DATA, ...)" }
+        # Depth phase 2: Spring RestTemplate (URL is the first argument; a URI template's
+        # variables are later arguments and do not reach the host).
+        - { pattern: "$RT.getForObject($DATA, ...)" }
+        - { pattern: "$RT.getForEntity($DATA, ...)" }
+        - { pattern: "$RT.postForObject($DATA, ...)" }
+        - { pattern: "$RT.postForEntity($DATA, ...)" }
+        - { pattern: "$RT.postForLocation($DATA, ...)" }
+        - { pattern: "$RT.patchForObject($DATA, ...)" }
+        - { pattern: "$RT.headForHeaders($DATA, ...)" }
+        - { pattern: "$RT.optionsForAllow($DATA, ...)" }
+        - { pattern: "$RT.exchange($DATA, ...)" }
+        - { pattern: "$RT.execute($DATA, ...)" }
+        # Depth phase 2: Spring WebClient.
+        - { pattern: "$WC.get().uri($DATA, ...)" }
+        - { pattern: "$WC.post().uri($DATA, ...)" }
+        - { pattern: "$WC.put().uri($DATA, ...)" }
+        - { pattern: "$WC.delete().uri($DATA, ...)" }
+        - { pattern: "$WC.patch().uri($DATA, ...)" }
+        - { pattern: "$WC.head().uri($DATA, ...)" }
+        - { pattern: "$WC.method($M).uri($DATA, ...)" }
+        - { pattern: "WebClient.create($DATA)" }
+        - { pattern: "WebClient.builder().baseUrl($DATA)" }
+    constraints:
+      # Ktor's verbs are generic names (a map's get, a cache's put): only an HttpClient
+      # (constructed inline or named like one). Bare `client` is excluded: Jedis /
+      # cache / gRPC clients share it (limit: a Ktor client named `client` is a FN).
+      - { metavar: KC, matches: "^(HttpClient\\(.*\\)|httpClient|[a-z]+HttpClient)$" }
+      # exchange / execute are generic names: only a RestTemplate / RestOperations.
+      - { metavar: RT, matches: "^(RestTemplate\\(.*\\)|restTemplate|restOperations|[a-z]+RestTemplate|[a-z]+RestOperations)$" }
+      # get().uri(...) is WebClient's shape; the receiver is still gated to a WebClient.
+      - { metavar: WC, matches: "^(WebClient\\.create\\(.*\\)|webClient|client|[a-z]+WebClient|WebClient\\.builder\\(\\).*\\.build\\(\\))$" }
+  - id: kt.weak-hash-sha1
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: SHA-1 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: "$C.getInstance($A, ...)" }
+      # Depth phase 4: Apache Commons Codec DigestUtils (sha / shaHex are the deprecated SHA-1 aliases).
+      - { pattern: "$DU.$DM(...)" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)MessageDigest$' }
+      - { metavar: A, matches: '^"[Ss][Hh][Aa](-?1)?"$' }
+      - { metavar: DU, matches: '^(org\.apache\.commons\.codec\.digest\.)?DigestUtils$' }
+      - { metavar: DM, matches: '^(sha1|sha1Hex|getSha1Digest|sha|shaHex|getShaDigest)$' }
+  - id: kt.path-traversal
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: User-controlled data selects a filesystem path (path traversal)
+    fix: Reduce the name to its final component (basename) and resolve it under a fixed directory; never pass request data as a path.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "File($DATA)" }
+        - { pattern: "File($P, $DATA)" }
+        - { pattern: "FileInputStream($DATA)" }
+        - { pattern: "FileReader($DATA)" }
+        - { pattern: "Paths.get($DATA, ...)" }
+        - { pattern: "Path.of($DATA, ...)" }
+      sanitizers:
+        - { pattern: "File($X).name" }
+  - id: kt.file-write
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: User-controlled data selects the path of a file write
+    fix: Choose write destinations server-side; reduce any user-supplied name to its basename under a fixed directory.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "FileOutputStream($DATA, ...)" }
+        - { pattern: "FileWriter($DATA, ...)" }
+        - { pattern: "File($DATA).writeText($X, ...)" }
+        - { pattern: "File($DATA).writeBytes($X)" }
+        - { pattern: "$F.transferTo($DATA)" }
+        # Depth phase 3: java.nio.file writes (Files is the JDK class, not a generic receiver).
+        - { pattern: "Files.write($DATA, ...)" }
+        - { pattern: "Files.writeString($DATA, ...)" }
+        - { pattern: "Files.newOutputStream($DATA, ...)" }
+      sanitizers:
+        - { pattern: "File($X).name" }
+  - id: kt.file-upload-path
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-434
+    owasp: "A04:2021"
+    message: An uploaded file's client-supplied name selects where it is written
+    fix: Store uploads under a server-generated name, or at least the basename of the client name, inside a fixed directory.
+    # Own source: MultipartFile's client-supplied name.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$F.originalFilename" }
+        # Depth phase 3: Ktor PartData.FileItem's client-supplied name (capital N, distinct from Spring's).
+        - { pattern: "$F.originalFileName" }
+      sinks:
+        - { pattern: "FileOutputStream($DATA, ...)" }
+        - { pattern: "FileWriter($DATA, ...)" }
+        - { pattern: "File($DATA).writeText($X, ...)" }
+        - { pattern: "File($DATA).writeBytes($X)" }
+        - { pattern: "$F.transferTo($DATA)" }
+        - { pattern: "File($DATA)" }
+        - { pattern: "File($P, $DATA)" }
+      sanitizers:
+        - { pattern: "File($X).name" }
+  - id: kt.xss
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTML response without encoding (XSS)
+    fix: HTML-encode user data for its output context, or render it through an auto-escaping template.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$RESP.getWriter().write($DATA)" }
+        - { pattern: "$RESP.getWriter().print($DATA)" }
+        - { pattern: "$RESP.writer.write($DATA)" }
+        - { pattern: "$CALL.respondText($DATA, ...)" }
+        # Depth phase 2: a Spring MVC handler whose returned String IS the response body —
+        # an @ResponseBody method, or a mapping that declares an HTML content type.
+        # Context operators on a sink clause are not applied (only rule-level ones are), so the
+        # handler check is the rule-level function-contains below: every other sink matches
+        # itself there; `return` needs the handler's own annotation in the same function.
+        # (A class-level @RestController is not visible from the method: limit.)
+        # Limits of the rule-level gate (final review M6): a sink added above must also be
+        # listed in function-contains or it never reports; and `return $DATA` also reports
+        # in a non-handler function that writes the same $DATA to a response writer.
+        - { pattern: "return $DATA" }
+      sanitizers:
+        - { pattern: "StringEscapeUtils.escapeHtml4($X)" }
+        - { pattern: "HtmlUtils.htmlEscape($X, ...)" }
+        - { pattern: "Encode.forHtml($X)" }
+    function-contains:
+      - "$RESP.getWriter().write($DATA)"
+      - "$RESP.getWriter().print($DATA)"
+      - "$RESP.writer.write($DATA)"
+      - "$CALL.respondText($DATA, ...)"
+      # @ResponseBody handler returning a String (an object return is serialized as JSON).
+      - "@... @ResponseBody @... fun $XM(): String { ... }"
+      - "@... @ResponseBody @... fun $XM(@... $XP: $XT): String { ... }"
+      - "@... @ResponseBody @... fun $XM(@... $XP: $XT, @... $XP2: $XT2): String { ... }"
+      - "@... @ResponseBody @... fun $XM(@... $XP: $XT, @... $XP2: $XT2, @... $XP3: $XT3): String { ... }"
+      # A mapping that declares an HTML content type (literals: a taint rule's constraints
+      # apply to sink captures, so the produces value is spelled out).
+      - "@$XMAP(..., produces = MediaType.TEXT_HTML_VALUE, ...)"
+      - "@$XMAP(..., produces = [MediaType.TEXT_HTML_VALUE], ...)"
+      - '@$XMAP(..., produces = "text/html", ...)'
+      - '@$XMAP(..., produces = ["text/html"], ...)'
+  - id: kt.el-injection
+    severity: critical
+    languages: [kotlin]
+    cwe: CWE-917
+    owasp: "A03:2021"
+    message: User-controlled data is evaluated as an expression-language expression
+    fix: Never evaluate user input as SpEL/OGNL/MVEL; use a SimpleEvaluationContext and fixed expressions.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$P.parseExpression($DATA, ...)" }
+        - { pattern: "Ognl.getValue($DATA, ...)" }
+        - { pattern: "MVEL.eval($DATA, ...)" }
+        # Depth phase 1: Jakarta EL.
+        - { pattern: "$ELP.eval($DATA)" }
+        - { pattern: "$ELP.getValue($DATA, ...)" }
+        - { pattern: "$F.createValueExpression($C, $DATA, ...)" }
+        - { pattern: "$F.createMethodExpression($C, $DATA, ...)" }
+    constraints:
+      # eval / getValue are generic names: only an ELProcessor (inline or named like one).
+      - { metavar: ELP, matches: "^(ELProcessor\\(\\)|elp|ELP|[a-z]*[Ee][Ll][Pp]rocessor)$" }
+  - id: kt.open-redirect
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: User-controlled value selects a redirect target (open redirect)
+    fix: Redirect only to relative paths or an allowlist of known hosts.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$RESP.sendRedirect($DATA)" }
+        - { pattern: "RedirectView($DATA)" }
+        - { pattern: "$CALL.respondRedirect($DATA, ...)" }
+        # Depth phase 2: a Spring MVC "redirect:" view name (returned or passed to ModelAndView).
+        - { pattern: '"redirect:" + $DATA' }
+  - id: kt.deserialization
+    severity: critical
+    languages: [kotlin]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: Untrusted data is deserialized by an object-instantiating deserializer
+    fix: Deserialize untrusted input only with data-only formats (JSON) or type-restricted safe loaders.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "ObjectInputStream($DATA)" }
+        - { pattern: "XMLDecoder($DATA, ...)" }
+        # Depth phase 3: XStream.fromXML — receiver named like an XStream (own metavar) or constructed inline.
+        # A type allow-list (allowTypes / allowTypesByWildcard / addPermission) on the same
+        # XStream in the function is the hardened form — on this sink only (fix pass: an
+        # ACL's addPermission no longer silences an ObjectInputStream in the same function).
+        - pattern: "$XS.fromXML($DATA, ...)"
+          function-not-contains:
+            - "$XS.allowTypes(...)"
+            - "$XS.allowTypesByWildcard(...)"
+            - "$XS.allowTypesByRegExp(...)"
+            - "$XS.addPermission(...)"
+    constraints:
+      - { metavar: XS, matches: "^(xstream|xStream|xs|[a-z][A-Za-z0-9]*XStream|XStream\\(.*\\))$" }
+  - id: kt.sensitive-log
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, SSN, card number) is written to a log (privacy violation)"
+    fix: Never log passwords, tokens or secrets; log only non-sensitive identifiers.
+    inherit-sources: false
+    constraints:
+      - { metavar: LOG, matches: "^(log|logger|LOG|LOGGER|_log|_logger)$" }
+    taint:
+      # A secret field taints its object, not the object's other fields (Plan 13).
+      field-reads-clean: true
+      sources:
+        - { pattern: "intent.getStringExtra(\"password\")" }
+        - { pattern: "intent.getStringExtra(\"passwd\")" }
+        - { pattern: "intent.getStringExtra(\"pwd\")" }
+        - { pattern: "intent.getStringExtra(\"pass\")" }
+        - { pattern: "intent.getStringExtra(\"secret\")" }
+        - { pattern: "intent.getStringExtra(\"token\")" }
+        - { pattern: "intent.getStringExtra(\"apiKey\")" }
+        - { pattern: "intent.getStringExtra(\"api_key\")" }
+        - { pattern: "intent.getStringExtra(\"creditCard\")" }
+        - { pattern: "intent.getStringExtra(\"ssn\")" }
+        - { pattern: "intent.getStringExtra(\"cvv\")" }
+        - { pattern: "request.getParameter(\"password\")" }
+        - { pattern: "request.getParameter(\"passwd\")" }
+        - { pattern: "request.getParameter(\"pwd\")" }
+        - { pattern: "request.getParameter(\"pass\")" }
+        - { pattern: "request.getParameter(\"secret\")" }
+        - { pattern: "request.getParameter(\"token\")" }
+        - { pattern: "request.getParameter(\"apiKey\")" }
+        - { pattern: "request.getParameter(\"api_key\")" }
+        - { pattern: "request.getParameter(\"creditCard\")" }
+        - { pattern: "request.getParameter(\"ssn\")" }
+        - { pattern: "request.getParameter(\"cvv\")" }
+        # Plan 12: property / getter reads NAMED like a secret or personal identifier (heuristic).
+        - { pattern: '$X.password' }
+        - { pattern: '$X.ssn' }
+        - { pattern: '$X.cardNumber' }
+        - { pattern: '$X.token' }
+        - { pattern: '$X.secret' }
+        - { pattern: '$X.apiKey' }
+        - { pattern: '$X.getPassword()' }
+        - { pattern: '$X.getToken()' }
+      sinks:
+        - { pattern: "Log.d($T, ...)" }
+        - { pattern: "Log.i($T, ...)" }
+        - { pattern: "Log.v($T, ...)" }
+        - { pattern: "Log.w($T, ...)" }
+        - { pattern: "Log.e($T, ...)" }
+        - { pattern: "println(...)" }
+        - { pattern: '$LOG.info(...)' }
+        - { pattern: '$LOG.debug(...)' }
+        - { pattern: '$LOG.warn(...)' }
+        - { pattern: '$LOG.error(...)' }
+        - { pattern: '$LOG.trace(...)' }
+        - { pattern: 'System.out.println(...)' }
+      sanitizers:
+        # Masked / redacted / hashed before logging.
+        - { pattern: 'mask($X)' }
+        - { pattern: '$M.mask($X)' }
+        - { pattern: 'redact($X)' }
+        - { pattern: '$E.encode($X)' }
+        - { pattern: 'BCrypt.hashpw(...)' }
+  - id: kt.plaintext-storage
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-312
+    owasp: "A02:2021"
+    message: A credential or secret is stored in plaintext client-side storage
+    fix: Do not persist secrets client-side; use platform secure storage (Keystore / EncryptedSharedPreferences) or httpOnly cookies.
+    pattern-either:
+      - { pattern: "$ED.putString($K, $V)" }
+      # Depth phase 4: Jetpack DataStore Preferences (inline stringPreferencesKey is DataStore-specific).
+      - { pattern: "$P[stringPreferencesKey($K)] = $V" }
+    constraints:
+      - { metavar: K, matches: "[\"'](?:[A-Za-z_]*)([Pp]ass(word|wd)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey|[Cc]redit_?[Cc]ard|[Ss]sn|[Cc]vv)[\"']" }
+  - id: kt.weak-cipher
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher / mode (DES, 3DES, RC2, RC4, Blowfish, ECB, or a provider-default AES that means ECB)"
+    fix: "Use AES/GCM/NoPadding (or ChaCha20-Poly1305) with a random nonce."
+    pattern: "$C.getInstance($A)"
+    constraints:
+      - { metavar: C, matches: '(^|\.)Cipher$' }
+      - { metavar: A, matches: '^"(([Dd][Ee][Ss]([Ee][Dd][Ee])?|TripleDES|3DES|RC2|RC4|ARCFOUR|Blowfish)(/[^"]*)?|AES|[^"]*/ECB(/[^"]*)?)"$' }
+  - id: kt.static-iv
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector is a constant (literal or zero-filled array)"
+    fix: "Generate a fresh IV per message with SecureRandom and send it alongside the ciphertext."
+    pattern-either:
+      - { pattern: "IvParameterSpec($IV, ...)" }
+      # Depth phase 4: AES-GCM nonce (second argument).
+      - { pattern: "GCMParameterSpec($TL, $IV, ...)" }
+    constraints:
+      - { metavar: IV, matches: '^("|ByteArray\(|byteArrayOf\()' }
+  - id: kt.hardcoded-crypto-key
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key material is hard-coded in source"
+    fix: "Load keys from the Android Keystore or a secret manager; never embed them in code."
+    pattern: "SecretKeySpec($K, ...)"
+    constraints:
+      - { metavar: K, matches: '^("|byteArrayOf\()' }
+  - id: kt.insecure-random
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator produces a security-sensitive value (token, secret, key, session, OTP)"
+    fix: "Use java.security.SecureRandom for security-sensitive values."
+    pattern-either:
+      - { pattern: "Random.$M(...)" }
+      - { pattern: "Random(...)" }
+      - { pattern: "Math.random()" }
+    constraints:
+      - { metavar: M, matches: '^next' }
+    in-function: '([Tt]oken|TOKEN|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|([Oo]tp|OTP)([A-Z_0-9]|$)|[Ss]ession_?([Ii]d|ID|[Tt]oken|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Tt]oken|[Cc]ode|[Pp]ass|[Ll]ink|[Kk]ey)|[Cc]aptcha|[Vv]erif(y|ication)_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)'
+  - id: kt.cert-validation-disabled
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or hostname validation is disabled: any man-in-the-middle is accepted"
+    fix: "Keep validation on; to trust a private CA, add it to the trust store / CA bundle instead."
+    pattern-either:
+      - { pattern: "$X.setDefaultHostnameVerifier { $A, $B -> true }" }
+      - { pattern: "$X.hostnameVerifier { $A, $B -> true }" }
+      - { pattern: "$X.setHostnameVerifier { $A, $B -> true }" }
+      - { pattern: "NoopHostnameVerifier.INSTANCE" }
+      - { pattern: 'override fun checkServerTrusted($A: Array<X509Certificate>?, $B: String?) {}' }
+      - { pattern: 'override fun checkServerTrusted($A: Array<X509Certificate>?, $B: String) {}' }
+      - { pattern: 'override fun checkServerTrusted($A: Array<X509Certificate>, $B: String?) {}' }
+      - { pattern: 'override fun checkServerTrusted($A: Array<X509Certificate>, $B: String) {}' }
+      - { pattern: 'override fun checkServerTrusted($A: Array<out X509Certificate>?, $B: String?) {}' }
+      - { pattern: 'override fun checkServerTrusted($A: Array<out X509Certificate>?, $B: String) {}' }
+      - { pattern: 'override fun checkServerTrusted($A: Array<out X509Certificate>, $B: String?) {}' }
+      - { pattern: 'override fun checkServerTrusted($A: Array<out X509Certificate>, $B: String) {}' }
+  - id: kt.weak-tls-version
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Obsolete SSL/TLS protocol version (SSLv2/v3, TLS 1.0/1.1) is enabled"
+    fix: "Require TLS 1.2 or newer."
+    pattern-either:
+      - { pattern: "SSLContext.getInstance($P, ...)" }
+      # Depth phase 4: OkHttp ConnectionSpec.Builder (tlsVersions is OkHttp-specific).
+      - { pattern: "$CS.tlsVersions(..., $TV, ...)" }
+    constraints:
+      - { metavar: P, matches: '^"(SSL|SSLv[23]|TLSv1|TLSv1\.1)"$' }
+      - { metavar: TV, matches: '^((okhttp3\.)?TlsVersion\.(TLS_1_0|TLS_1_1|SSL_3_0)|"(TLSv1|TLSv1\.1|SSLv3)")$' }
+  - id: kt.cleartext-http
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Request to a literal cleartext http:// URL (not loopback): traffic can be read or altered in transit"
+    fix: "Use https:// (and keep certificate validation on)."
+    pattern-either:
+      - { pattern: "URL($URL)" }
+      - { pattern: "$B.url($URL)" }
+      # Depth phase 4: Ktor HttpClient verbs (generic names: receiver gated like kt.ssrf's KC).
+      - { pattern: "$KC.$KM($URL, ...)" }
+    constraints:
+      - { metavar: KC, matches: "^(HttpClient\\(.*\\)|httpClient|[a-z]+HttpClient)$" }
+      - { metavar: KM, matches: '^(get|post|put|delete|patch|head|options|request|prepareGet|preparePost|preparePut|prepareDelete|prepareRequest)$' }
+      # Not loopback, and not the link-local cloud metadata endpoint (AWS / Azure,
+      # GCP) or the Android emulator's host alias 10.0.2.2: plain http by design.
+      - { metavar: URL, matches: '^[@bB]?["''`]http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"''`]|$))' }
+  - id: kt.grpc-insecure
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server without transport security (plaintext)"
+    fix: "Use TLS channel/server credentials (and mTLS between services)."
+    pattern: "$B.usePlaintext(...)"
+  - id: kt.insecure-cookie
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is created without HttpOnly or Secure (explicitly off, or left at an insecure default)"
+    fix: "Set Secure and HttpOnly (and SameSite) on session and auth cookies."
+    pattern-either:
+      - { pattern: "$C.setSecure(false)" }
+      - { pattern: "$C.setHttpOnly(false)" }
+      - { pattern: "$C.secure = false" }
+      - { pattern: "$C.isHttpOnly = false" }
+      - { pattern: "$B.secure(false)" }
+      - { pattern: "$B.httpOnly(false)" }
+      # Plan 12: flag NOT set at all (the framework default is not HttpOnly).
+      - { pattern: 'Cookie($N, $V)', function-not-contains: ['$C.isHttpOnly = $H', '$C.setHttpOnly($H)', '$C.maxAge = 0', '$C.setMaxAge(0)'] }
+      - { pattern: 'ResponseCookie.from(...)', function-not-contains: ['$B.httpOnly($H)'] }
+      # Depth phase 4: Ktor Cookie(...) / cookies.append(...) with a named flag switched off.
+      - { pattern: 'Cookie(..., secure = false, ...)' }
+      - { pattern: 'Cookie(..., httpOnly = false, ...)' }
+      - { pattern: '$RC.append(..., secure = false, ...)' }
+      - { pattern: '$RC.append(..., httpOnly = false, ...)' }
+    constraints:
+      - { metavar: V, matches: '^(?!""$)' }
+      # append is a generic name: only Ktor's response cookie jar.
+      - { metavar: RC, matches: '(^|\.)response\.cookies$' }
+  - id: kt.cors-permissive
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin (wildcard or reflected), possibly with credentials"
+    fix: "Allow-list the exact origins that may call the API; never combine a wildcard/reflected origin with credentials."
+    # A bare @CrossOrigin allows every origin (Spring's default).
+    pattern-either:
+      - { pattern: "$R.allowedOrigins(\"*\")" }
+      - { pattern: "$R.allowedOriginPatterns(\"*\")" }
+      - { pattern: "$C.addAllowedOrigin(\"*\")" }
+      - { pattern: '@CrossOrigin' }
+      - { pattern: '@CrossOrigin($O)' }
+      - { pattern: '@CrossOrigin(..., $OK = $O, ...)' }
+      # Depth phase 2: Ktor CORS plugin reflecting / allowing any host.
+      - { pattern: 'anyHost()', pattern-inside: ['install(CORS) { ... }'] }
+    constraints:
+      - { metavar: O, matches: '^("\*"|\[\s*"\*"\s*\]|arrayOf\(\s*"\*"\s*\))$' }
+      - { metavar: OK, matches: '^(origins|value|originPatterns)$' }
+  - id: kt.clickjacking-disabled
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-1021
+    owasp: "A05:2021"
+    message: "Clickjacking protection (X-Frame-Options / frame-ancestors) is disabled"
+    fix: "Keep X-Frame-Options DENY/SAMEORIGIN or a CSP frame-ancestors directive."
+    pattern-either:
+      - { pattern: "$H.frameOptions().disable()" }
+      - { pattern: "frameOptions { disable() }" }
+  - id: kt.csrf-disabled
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "CSRF protection is disabled"
+    fix: "Keep CSRF protection on for state-changing, cookie-authenticated endpoints."
+    pattern-either:
+      - { pattern: "$H.csrf().disable()" }
+      - { pattern: "csrf { disable() }" }
+  - id: kt.jwt-unverified
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (unsigned 'none' algorithm, unverified parse, or validation switched off)"
+    fix: "Verify the signature with a pinned algorithm and enforce expiry; never accept 'none'."
+    pattern-either:
+      - { pattern: "$P.parse($T)" }
+      - { pattern: "$Q.parseClaimsJwt($T)" }
+      # Depth phase 4: auth0 java-jwt decode() with no verify() in the function.
+      - { pattern: "JWT.decode($T)", function-not-contains: ['$VF.verify($VT)'] }
+    constraints:
+      - { metavar: P, matches: '^Jwts\.parser' }
+  - id: kt.xxe-enabled
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: "XML parser is configured to resolve external entities / DTDs (XXE)"
+    fix: "Disallow DOCTYPE declarations and external entities (disallow-doctype-decl=true, DtdProcessing.Prohibit, resolve_entities=False)."
+    pattern-either:
+      - { pattern: "$F.setExpandEntityReferences(true)" }
+      - { pattern: "$F.isExpandEntityReferences = true" }
+      - { pattern: "$F.setFeature($ON, true)" }
+      - { pattern: "$F.setFeature($OFF, false)" }
+      - { pattern: "$F.setProperty($P, true)" }
+    constraints:
+      - { metavar: ON, matches: 'external-(general|parameter)-entities|load-external-dtd' }
+      - { metavar: OFF, matches: 'disallow-doctype-decl' }
+      - { metavar: P, matches: '(IS_SUPPORTING_EXTERNAL_ENTITIES|SUPPORT_DTD|isSupportingExternalEntities|supportDTD)' }
+  - id: kt.unsafe-yaml-load
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "YAML is loaded with a loader that can construct arbitrary objects"
+    fix: "Use a safe loader (yaml.safe_load, SafeConstructor, the js-yaml default schema)."
+    pattern-either:
+      - { pattern: "Yaml()" }
+      - { pattern: "Yaml(Constructor(...))" }
+  - id: kt.polymorphic-json
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "Polymorphic (type-name) JSON deserialization is enabled: the payload chooses the class to instantiate"
+    fix: "Disable default typing / TypeNameHandling; bind to concrete types or use an allow-list type validator."
+    pattern-either:
+      - { pattern: "$M.enableDefaultTyping(...)" }
+      - { pattern: "$M.activateDefaultTyping(...)" }
+      - { pattern: "$C.setAutoTypeSupport(true)" }
+      - { pattern: '@JsonTypeInfo(..., use = $U, ...)' }
+    constraints:
+      - { metavar: U, matches: '^((JsonTypeInfo\.)?Id\.)?(MINIMAL_)?CLASS$' }
+  - id: kt.insecure-tempfile
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-377
+    owasp: "A01:2021"
+    message: "Temporary file with a predictable name or shared location (race / symlink attack)"
+    fix: "Create temp files atomically in a private directory (mkstemp, Files.createTempFile, os.CreateTemp, mkdtemp)."
+    pattern-either:
+      - { pattern: "File.createTempFile(...)" }
+      - { pattern: "createTempFile(...)" }
+  - id: kt.hardcoded-credential
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from a secret manager or the environment; rotate the exposed value."
+    pattern-either:
+      - { pattern: "val $N = $V" }
+      - { pattern: "private val $N = $V" }
+      - { pattern: "internal val $N = $V" }
+      - { pattern: "const val $N = $V" }
+      - { pattern: "private const val $N = $V" }
+      - { pattern: "internal const val $N = $V" }
+      - { pattern: "var $N = $V" }
+      - { pattern: "private var $N = $V" }
+      - { pattern: "$O.$N = $V" }
+    constraints:
+      - { metavar: N, matches: '^["''`]?([A-Za-z0-9_$]*[_a-z0-9])?([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Pp]wd|PWD|[Ss]ecret|SECRET|[Ss]ecret_?[Kk]ey|SECRET_?KEY|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Kk]ey|ACCESS_?KEY|[Pp]rivate_?[Kk]ey|PRIVATE_?KEY)["''`]?$|^["''`]?[A-Za-z0-9_$]*[_a-z0-9]([Tt]oken|TOKEN)["''`]?$' }
+      # Not a placeholder (iac.secret-in-config / rb.hardcoded-credential shape:
+      # a ${...} / $VAR / {{...}} / %VAR% / <...> reference, ENC(...), vault:,
+      # changeme, password* / secret*, your_..., example..., xxx / *** runs,
+      # "not supplied / provided / set", true / false / null / none).
+      - { metavar: V, matches: '^[@bBrRuU]?["''`](?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|%\{.*\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|[Nn]ot[_-]?([Ss]upplied|[Pp]rovided|[Ss]et)|NOT[_-]?(SUPPLIED|PROVIDED|SET)|true|false|null|none)["''`]$)(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+  - id: kt.plaintext-password-compare
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared in plaintext (stored or compared without a password hash)"
+    fix: "Store a slow salted hash (bcrypt/argon2/scrypt/PBKDF2) and compare with the library's verify function."
+    pattern-either:
+      - { pattern: "$U.$P == $X" }
+      - { pattern: "$X == $U.$P" }
+      - { pattern: "$U.$P.equals($X)" }
+    constraints:
+      - { metavar: P, matches: '^["'']?([Pp]ass(word|wd)?|PASSWORD|[Pp]wd)["'']?$' }
+      - { metavar: X, matches: '^(?!["''`]{2}$)(?!(null|NULL|undefined|None|nil|nullptr)$)(?!.*([Hh]ash|[Dd]igest|md5|MD5|sha|SHA|[Bb]crypt|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|cpassword|[Pp]assword2|[Nn]ew[Pp]assword|[Oo]ld[Pp]assword))' }
+      - { metavar: U, matches: '^(?!(req|request|ctx\.request|params|form|\$_(POST|GET|REQUEST|COOKIE)|\$request|\$req)\b)' }
+  - id: kt.role-from-request
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (role / admin / permissions) is set from request data"
+    fix: "Derive roles and privileges server-side from the authenticated principal and policy, never from the request."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$O.$F = $DATA" }
+        - { pattern: "$O.$S($DATA)" }
+    constraints:
+      - { metavar: S, matches: '^set(Role|Roles|Admin|IsAdmin|Permissions|Authorities|Staff|Superuser|AccessLevel|Privileges?|UserRole)$' }
+      - { metavar: F, matches: '^([Ii]s_?[Aa]dmin|IS_ADMIN|[Aa]dmin|[Rr]oles?|[Pp]ermissions?|[Ii]s_?[Ss]taff|[Ii]s_?[Ss]uperuser|[Aa]uthorities|[Uu]ser_?[Rr]ole|[Aa]ccess_?[Ll]evel|[Pp]rivileges?)$' }
+  - id: kt.websocket-origin
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-1385
+    owasp: "A01:2021"
+    message: "WebSocket endpoint accepts connections from any origin (cross-site WebSocket hijacking)"
+    fix: "Check the Origin header against an allow-list."
+    pattern-either:
+      - { pattern: "$R.setAllowedOrigins(\"*\")" }
+      - { pattern: "$R.setAllowedOriginPatterns(\"*\")" }
+  - id: kt.redos
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS)"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier / RE2), and bound input length."
+    pattern-either:
+      - { pattern: "Regex($RE, ...)" }
+      - { pattern: "$RE.toRegex(...)" }
+      - { pattern: "Pattern.compile($RE, ...)" }
+    constraints:
+      - { metavar: RE, matches: '^[@rRbBuU]*(["''`])(?:\\.|(?!\1).)*\1$' }
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      - { metavar: RX, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks: the author already guarded it.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RX, matches: '^(?!.*[*+?}]\+)' }
+  - id: kt.ldap-injection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: "User-controlled data is built into an LDAP search filter (LDAP injection)"
+    fix: "Escape filter values with the library's LDAP filter encoder before building the filter."
+    constraints:
+      - { metavar: CTX, matches: "([Cc]tx|[Cc]ontext|[Ll]dap)" }
+      # UnboundID LDAPConnection / LDAPConnectionPool: search(base, scope, filter, ...).
+      - { metavar: LC, matches: "([Cc]onn(ection)?|[Ll]dap|[Pp]ool)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$CTX.search($BASE, $DATA, ...)" }
+        # Depth phase 1: UnboundID LDAP SDK.
+        - { pattern: "$LC.search($BASE, $SCOPE, $DATA, ...)" }
+        - { pattern: "Filter.create($DATA)" }
+      sanitizers:
+        - { pattern: "LdapEncoder.filterEncode($X)" }
+        - { pattern: "Encode.forLdapFilter($X)" }
+        - { pattern: "Filter.encodeValue($X)" }
+  - id: kt.xpath-injection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: "User-controlled data is built into an XPath expression (XPath injection)"
+    fix: "Use XPath variables / parameterized expressions; never concatenate user input into the expression text."
+    constraints:
+      - { metavar: XP, matches: "^([Xx][Pp]ath|xp)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$XP.evaluate($DATA, ...)" }
+        - { pattern: "$XP.compile($DATA)" }
+  - id: kt.header-injection
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: "User-controlled data is written into an HTTP response header (response splitting if the runtime does not reject CR/LF)"
+    fix: "Validate header values against the expected format and strip CR/LF; prefer framework APIs that encode values."
+    constraints:
+      - { metavar: N, matches: "^(?!.*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$RESP.setHeader($N, $DATA)" }
+        - { pattern: "$RESP.addHeader($N, $DATA)" }
+        # Depth phase 1: Ktor.
+        - { pattern: "$CALL.response.header($N, $DATA)" }
+        - { pattern: "$CALL.response.headers.append($N, $DATA, ...)" }
+  - id: kt.cors-reflection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)"
+    fix: "Compare the Origin against an allowlist and emit only allowlisted values."
+    inherit-sources: false
+    constraints:
+      - { metavar: N, matches: "[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin" }
+    taint:
+      sources:
+        - { pattern: "request.getHeader(\"Origin\")" }
+        - { pattern: "request.getHeader(\"origin\")" }
+      sinks:
+        - { pattern: "$RESP.setHeader($N, $DATA)" }
+        - { pattern: "$RESP.addHeader($N, $DATA)" }
+  - id: kt.unsafe-reflection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: "Untrusted data selects a class, method or function to invoke (unsafe reflection)"
+    fix: "Map user input to an allowlist of handlers; never resolve classes/methods by user-supplied name."
+    constraints:
+      - { metavar: CL, matches: "[Ll]oader" }
+      # getMethod/getField only on a Class object (javaClass, X::class.java, getClass(), clazz ...).
+      - { metavar: C, matches: "(javaClass|\\.java|getClass\\(\\)|[Cc]lass|[Cc]lazz|[Cc]ls|[Kk]lass)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Class.forName($DATA, ...)" }
+        - { pattern: "$CL.loadClass($DATA, ...)" }
+        - { pattern: "$C.getMethod($DATA, ...)" }
+        - { pattern: "$C.getDeclaredMethod($DATA, ...)" }
+        - { pattern: "$C.getField($DATA)" }
+        - { pattern: "$C.getDeclaredField($DATA)" }
+  - id: kt.code-injection
+    severity: critical
+    languages: [kotlin]
+    cwe: CWE-94
+    owasp: "A03:2021"
+    message: "Untrusted data is executed as code (code injection / sandbox escape)"
+    fix: "Never evaluate user input as code; script engines are not a security boundary."
+    constraints:
+      - { metavar: ENGINE, matches: "([Ee]ngine|[Ss]cript)" }
+      - { metavar: SH, matches: "([Ss]hell|[Gg]roovy)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$ENGINE.eval($DATA, ...)" }
+        - { pattern: "GroovyShell().evaluate($DATA, ...)" }
+        - { pattern: "$SH.evaluate($DATA, ...)" }
+        - { pattern: "$SH.parse($DATA, ...)" }
+  - id: kt.graphql-injection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: "User-controlled data is concatenated into a GraphQL document (GraphQL injection)"
+    fix: "Keep the GraphQL document constant and pass user data as variables."
+    constraints:
+      - { metavar: G, matches: "([Gg]raph[Qq][Ll]|[Gg]ql)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$G.execute($DATA)" }
+  - id: kt.regex-injection
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: "User-controlled data is compiled as a regular expression (ReDoS / regex injection)"
+    fix: "Escape user input before embedding it in a pattern (Regex.escape / Pattern.quote)."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Regex($DATA, ...)" }
+        - { pattern: "$DATA.toRegex(...)" }
+        - { pattern: "Pattern.compile($DATA, ...)" }
+      sanitizers:
+        - { pattern: "Regex.escape($X)" }
+        - { pattern: "Pattern.quote($X)" }
+  - id: kt.format-string
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: "User-controlled data is used as a format string"
+    fix: "Use a constant format string and pass user data as arguments."
+    constraints:
+      - { metavar: W, matches: "^(out|writer|System\\.out|System\\.err)$" }
+      # Kotlin's String.format extension: a date / number formatted WITH a formatter is not a format string.
+      - { metavar: ARG, matches: "^(?!.*([Ff]ormatter|FORMATTER|[Ff]ormat[Ss]tyle|ISO_))" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "String.format($DATA, ...)" }
+        - { pattern: "$W.printf($DATA, ...)" }
+        - { pattern: "$W.format($DATA, ...)" }
+        # Depth phase 1: request data as the receiver of fmt.format(args).
+        - { pattern: "$DATA.format($ARG, ...)" }
+  - id: kt.route-missing-authz
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-862
+    owasp: "A01:2021"
+    message: "State-changing route has no authentication / authorization guard (heuristic: guard names on the route)"
+    fix: "Require an authenticated, authorized principal on the route (middleware, @PreAuthorize, [Authorize], login_required), or install it globally."
+    group:
+      by: project
+      title: "No global authorization guard: state-changing routes have none of their own"
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|log-in|signin|sign-in|signup|sign-up|register|forgot|reset|password|health|public|webhook|callback|oauth|static|assets|favicon|ping|status|metrics|csrf|captcha|verify|confirm|activate|subscribe|contact|feedback|search|^/?$'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    unless-project-contains:
+      - '$H.authorizeHttpRequests(...)'
+      - '$H.authorizeRequests(...)'
+      - '$H.authorizeExchange(...)'
+      - 'authorizeHttpRequests { ... }'
+      - 'authorizeRequests { ... }'
+      - 'authorizeExchange { ... }'
+  - id: kt.route-unauthenticated
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-306
+    owasp: "A07:2021"
+    message: "Sensitive-looking route (admin/account/profile...) is reachable without an authentication guard (heuristic)"
+    fix: "Guard the route with the framework's authentication middleware / annotation."
+    group:
+      by: project
+      title: "No global authentication: sensitive routes are reachable anonymously"
+    route:
+      methods: [GET]
+      path-matches: 'admin|account|settings|profile|internal|dashboard|manage|(^|/)users?(/|$)'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    unless-project-contains:
+      - '$H.authorizeHttpRequests(...)'
+      - '$H.authorizeRequests(...)'
+      - '$H.authorizeExchange(...)'
+      - 'authorizeHttpRequests { ... }'
+      - 'authorizeRequests { ... }'
+      - 'authorizeExchange { ... }'
+  - id: kt.rate-limit-missing
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-307
+    owasp: "A07:2021"
+    message: "Authentication route (login / reset / OTP) has no rate limit (heuristic: guard names and global limiters)"
+    fix: "Rate-limit and lock out repeated attempts on authentication routes."
+    group:
+      by: project
+      title: "No global rate limiter: authentication routes are unthrottled"
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|reset|forgot|otp|2fa|mfa|two-factor|verify-?account|recover'
+      requires-guard: 'rate|limit|throttle|slow_?down|brute'
+    unless-project-contains:
+      - 'RateLimiter.create(...)'
+      - 'Bucket4j.builder()'
+      # Ktor's GLOBAL limiter throttles every route (final review I2). A RateLimit install with
+      # only named limiters (register(...)) guards just the rateLimit { } blocks, judged per route.
+      - |
+        install(RateLimit) {
+          ...
+          global { ... }
+          ...
+        }
+  - id: kt.session-fixation
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-384
+    owasp: "A07:2021"
+    message: "Login handler writes the session without regenerating its id (session fixation)"
+    fix: "Regenerate the session id at login (req.session.regenerate, session.cycle_key / clear, changeSessionId, session_regenerate_id)."
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|authenticate'
+      handler-contains:
+        - '$R.getSession().setAttribute($K, $V)'
+        - '$S.setAttribute($K, $V)'
+      handler-not-contains:
+        - '$R.changeSessionId()'
+        - '$S.invalidate()'
+        - '$R.getSession().invalidate()'
+    unless-project-contains:
+      - '$H.sessionManagement(...)'
+      - '$H.formLogin(...)'
+      - 'sessionManagement { ... }'
+      - 'formLogin { ... }'
+  - id: kt.idor-candidate
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-639
+    owasp: "A01:2021"
+    message: "Route loads a record by a client-supplied id with no ownership / tenant check in the handler (IDOR candidate, heuristic)"
+    fix: "Scope the lookup to the current principal (owner / tenant filter) or authorize access to the loaded object."
+    group:
+      by: file
+      title: "Records loaded by client-supplied id without an ownership check"
+    route:
+      handler-contains:
+        - '$R.findById($ID)'
+        - '$R.getById($ID)'
+        - '$R.getOne($ID)'
+        - '$R.getReferenceById($ID)'
+        # Plan 12: write-by-id (delete / update a record chosen by the client).
+        - '$R.deleteById($ID)'
+      handler-not-contains:
+        - 'SecurityContextHolder.getContext()'
+        - '$X.getOwner()'
+        - '$X.getUserId()'
+        - '$X.getPrincipal()'
+        - '$A.getAuthentication()'
+        - '$P.name'
+        - '$P.getName()'
+        - '@AuthenticationPrincipal'
+    constraints:
+      - { metavar: ID, is-not-literal: true }
+      - { metavar: P, matches: '^(principal|authentication|auth|currentUser)$' }
+  - id: kt.user-enumeration
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-204
+    owasp: "A07:2021"
+    message: "Login / reset handler returns a message that reveals whether the account exists (user enumeration, heuristic)"
+    fix: "Return one generic message (\"invalid credentials\") for unknown users and wrong passwords alike."
+    route:
+      path-matches: 'login|log-in|sign-?in(?!g)|forgot|reset|recover'
+      handler-contains:
+        - '"$MSG"'
+    constraints:
+      - { metavar: MSG, matches: '([Uu]ser|[Aa]ccount|[Ee]-?mail|[Uu]sername|[Ll]ogin)[^"''`]{0,24}([Nn]ot [Ff]ound|[Dd]oes(n''t| not) [Ee]xist|[Nn]ot [Rr]egistered|[Nn]ot [Ee]xist)|[Nn]o [Ss]uch ([Uu]ser|[Aa]ccount)|[Uu]nknown ([Uu]ser|[Ee]-?mail|[Aa]ccount|[Uu]sername)|[Ii]nvalid [Uu]sername(?! or)|[Nn]o [Aa]ccount' }
+  - id: kt.toctou-file
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-367
+    owasp: "A04:2021"
+    message: "File is checked, then used by path in the same function (check-then-use race, TOCTOU)"
+    fix: "Open once and act on the handle (exclusive create flags: O_EXCL / 'x' / CreateNew), instead of checking the path first."
+    pattern-either:
+      - { pattern: '$F.writeText(...)' }
+      - { pattern: '$F.writeBytes(...)' }
+      - { pattern: '$F.readText(...)' }
+      - { pattern: '$F.delete()' }
+      - { pattern: 'FileOutputStream($F, ...)' }
+      - { pattern: 'FileWriter($F, ...)' }
+      # Depth phase 3: java.nio.file use of a Path checked with Files.exists / isRegularFile (same $F).
+      - { pattern: 'Files.write($F, ...)' }
+      - { pattern: 'Files.writeString($F, ...)' }
+      - { pattern: 'Files.newOutputStream($F, ...)' }
+      - { pattern: 'Files.delete($F)' }
+    function-contains:
+      - '$F.exists()'
+      - '$F.isFile()'
+      - '$F.canWrite()'
+      - 'Files.exists($F, ...)'
+      - 'Files.isRegularFile($F, ...)'
+      - 'Files.isWritable($F)'
+  - id: kt.unkeyed-header-reflection
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-444
+    owasp: "A05:2021"
+    message: "An unkeyed forwarding header (X-Forwarded-Host, X-Original-URL...) is reflected into the response (cache poisoning / link poisoning)"
+    fix: "Build absolute URLs from configuration, not request headers; strip or allow-list forwarding headers at the proxy."
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: 'request.getHeader("X-Forwarded-Host")' }
+        - { pattern: 'request.getHeader("x-forwarded-host")' }
+        - { pattern: 'request.getHeader("X-Forwarded-Proto")' }
+        - { pattern: 'request.getHeader("x-forwarded-proto")' }
+        - { pattern: 'request.getHeader("X-Forwarded-Prefix")' }
+        - { pattern: 'request.getHeader("x-forwarded-prefix")' }
+        - { pattern: 'request.getHeader("X-Original-URL")' }
+        - { pattern: 'request.getHeader("x-original-url")' }
+        - { pattern: 'request.getHeader("X-Rewrite-URL")' }
+        - { pattern: 'request.getHeader("x-rewrite-url")' }
+        - { pattern: 'request.getHeader("X-Host")' }
+        - { pattern: 'request.getHeader("x-host")' }
+        - { pattern: 'request.getHeader("X-Forwarded-Server")' }
+        - { pattern: 'request.getHeader("x-forwarded-server")' }
+      sinks:
+        - { pattern: '$R.sendRedirect($DATA)' }
+        - { pattern: '$R.setHeader($N, $DATA)' }
+        - { pattern: '$R.addHeader($N, $DATA)' }
+        - { pattern: '$R.writer.write($DATA)' }
+  - id: kt.zip-slip
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Resolve the target path, canonicalise it and verify it stays under the extraction directory before writing; reject entries that escape it."
+    inherit-sources: false
+    function-not-contains:
+      - '$X.startsWith($Y)'
+      - '$X.startsWith($Y, ...)'
+    taint:
+      sources:
+        - { pattern: '$Z.nextEntry' }
+        - { pattern: '$Z.getNextEntry()' }
+        - { pattern: '$Z.nextTarEntry' }
+        - { pattern: '$Z.getEntry($N)' }
+      sinks:
+        - { pattern: 'File($D, $DATA)' }
+        - { pattern: '$D.resolve($DATA)' }
+        - { pattern: 'Paths.get($D, $DATA)' }
+        - { pattern: 'FileOutputStream($DATA, ...)' }
+  - id: kt.sql-injection-stored
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: "A value read back from the database is concatenated into SQL (second-order SQL injection; heuristic: every stored value is treated as untrusted)"
+    fix: "Bind stored values as query parameters too; validate identifiers (table / column names) against a strict allow-list before building SQL."
+    inherit-sources: false
+    function-not-contains:
+      - '$RE.matches($X)'
+      - '$X.matches($RE)'
+    constraints:
+      # $STMT.execute* are generic names: a GraphQL / schema executor is not a statement (as java).
+      - { metavar: STMT, matches: "^(?!.*([Gg]raph[Qq][Ll]|[Gg]ql|[Ss]chema))" }
+      # $JDBC query*/update are generic names: only a receiver whose LAST name is a JdbcTemplate's
+      # (as java, FP tuning R2): `restTemplate` / `transactionTemplate` update(...) is not SQL. The
+      # name may be a getter call, a `(bean as JdbcTemplate)` cast, `!!`, or be followed by a lookup.
+      - { metavar: JDBC, matches: '(?<![\w$])(?:\(\s*[\w$.]+\s+as\??\s+(?:[\w$]+\.)*\w*[Jj][Dd][Bb][Cc]\w*\??\s*\)|(?:\w*[Jj][Dd][Bb][Cc]\w*|(?!(?:[Rr]est|[Tt]ransaction|[Mm]ongo|[Rr]eactiveMongo|[Rr]edis|[Ss]tringRedis|[Kk]afka|[Jj]ms|[Rr]abbit|[Aa]mqp|[Ee]lasticsearch|[Rr]etry|[Ww]eb[Ss]ervice)Template(?![\w$]))\w*[Tt]emplate)(?:\s*\([^()]*\))?)(?:!!)?(?:\s*(?:\??\.\s*get\s*\([^()]*\)|\[[^\]]*\]))*(?:!!)?\s*$' }
+    taint:
+      sources:
+        - { pattern: 'rs.getString(...)' }
+        - { pattern: 'resultSet.getString(...)' }
+        - { pattern: 'rs.getObject(...)' }
+        - { pattern: 'resultSet.getObject(...)' }
+        - { pattern: '$JDBC.queryForObject(...)' }
+        - { pattern: '$JDBC.queryForList(...)' }
+        - { pattern: '$REPO.findById(...)' }
+        - { pattern: '$REPO.getById(...)' }
+        - { pattern: '$EM.find(...)' }
+      sinks:
+        - { pattern: "$DB.rawQuery($DATA, ...)" }
+        - { pattern: "$DB.execSQL($DATA, ...)" }
+        - { pattern: "$STMT.executeQuery($DATA)" }
+        - { pattern: "$STMT.execute($DATA)" }
+        - { pattern: "$STMT.executeUpdate($DATA)" }
+        - { pattern: "$CONN.prepareStatement($DATA, ...)" }
+        - { pattern: "$EM.createNativeQuery($DATA, ...)" }
+        - { pattern: "$EM.createQuery($DATA, ...)" }
+        # Depth phase 1: Spring JdbcTemplate.
+        - { pattern: "$JDBC.query($DATA, ...)" }
+        - { pattern: "$JDBC.queryForObject($DATA, ...)" }
+        - { pattern: "$JDBC.queryForList($DATA, ...)" }
+        - { pattern: "$JDBC.queryForMap($DATA, ...)" }
+        - { pattern: "$JDBC.update($DATA, ...)" }
+        - { pattern: "$JDBC.batchUpdate($DATA, ...)" }
+  - id: kt.connection-string-injection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-99
+    owasp: "A03:2021"
+    message: "User-controlled data selects the database connection string or host (connection-string injection)"
+    fix: "Take connection strings from configuration or the environment; never build them from request data (allow-list any user-selectable target)."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: 'DriverManager.getConnection($DATA, ...)' }
+        - { pattern: '$DS.setUrl($DATA)' }
+        - { pattern: '$DS.setJdbcUrl($DATA)' }
+        - { pattern: '$DS.jdbcUrl = $DATA' }
+        - { pattern: '$DS.setServerName($DATA)' }
+  - id: kt.csrf-missing
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "State-changing route in a framework without built-in CSRF protection has no CSRF guard and the project installs none (heuristic)"
+    fix: "Use Spring Security (CSRF protection is on by default) or check a synchronizer token on every state-changing request of a session-authenticated app."
+    group:
+      by: project
+      title: "No global CSRF protection: state-changing routes validate no token"
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|signin|sign-in|webhooks?|callback'
+      requires-guard: 'csrf|xsrf'
+    # CSRF needs an ambient credential: only a session-using project is exposed.
+    if-project-contains:
+      - '$R.getSession(...)'
+    unless-project-contains:
+      - '$H.authorizeHttpRequests(...)'
+      - '$H.authorizeRequests(...)'
+      - 'authorizeHttpRequests { ... }'
+      - 'authorizeRequests { ... }'
+      - '$H.csrf(...)'
+  - id: kt.mass-assignment
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: "A request-bound entity (@RequestBody) is persisted as-is (mass assignment)"
+    fix: "Bind a DTO holding only the client-settable fields and copy them onto the entity."
+    pattern-either:
+      - { pattern: '$R.save($P)' }
+      - { pattern: '$R.saveAndFlush($P)' }
+      - { pattern: '$EM.persist($P)' }
+      - { pattern: '$EM.merge($P)' }
+    # The saved object IS the handler's @RequestBody parameter (Plan 9 declaration patterns).
+    pattern-inside:
+      - '@... fun $M(@... @RequestBody @... $P: $T): $RT { ... }'
+      - '@... fun $M(@... @RequestBody @... $P: $T) { ... }'
+      - '@... fun $M(@... @RequestBody @... $P: $T): $RT = $E'
+      - '@... fun $M(@... @RequestBody @... $P: $T) = $E'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T): $RT { ... }'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T) { ... }'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T): $RT = $E'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T) = $E'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1): $RT { ... }'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1) { ... }'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1): $RT = $E'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1) = $E'
+      - '@... fun $M(@... $P1: $T1, @... $P2: $T2, @... @RequestBody @... $P: $T): $RT { ... }'
+      - '@... fun $M(@... $P1: $T1, @... $P2: $T2, @... @RequestBody @... $P: $T) { ... }'
+      - '@... fun $M(@... $P1: $T1, @... $P2: $T2, @... @RequestBody @... $P: $T): $RT = $E'
+      - '@... fun $M(@... $P1: $T1, @... $P2: $T2, @... @RequestBody @... $P: $T) = $E'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T, @... $P2: $T2): $RT { ... }'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T, @... $P2: $T2) { ... }'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T, @... $P2: $T2): $RT = $E'
+      - '@... fun $M(@... $P1: $T1, @... @RequestBody @... $P: $T, @... $P2: $T2) = $E'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1, @... $P2: $T2): $RT { ... }'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1, @... $P2: $T2) { ... }'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1, @... $P2: $T2): $RT = $E'
+      - '@... fun $M(@... @RequestBody @... $P: $T, @... $P1: $T1, @... $P2: $T2) = $E'
+    constraints:
+      # A DTO / request / command type is the fix, not the finding.
+      - { metavar: T, matches: '^(?!.*(Dto|DTO|Request|Command|Form|Input|Payload|Params)$)' }
+  - id: kt.entity-exposure
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-213
+    owasp: "A01:2021"
+    message: "Handler returns a persistence object directly instead of a response DTO (excessive data exposure, heuristic)"
+    fix: "Map the entity to a response DTO that carries only the fields the client needs."
+    route:
+      handler-contains:
+        - 'return $R.findAll()'
+        - 'return $R.findById($ID)'
+        - 'return $R.findById($ID).orElseThrow(...)'
+        - 'return $R.findById($ID).get()'
+        - 'return ResponseEntity.ok($R.findAll())'
+        - 'return ResponseEntity.ok($R.findById($ID))'
+      handler-not-contains:
+        - '$MAPPER.map(...)'
+        - '$S.map(...)'
+        - '$T.from(...)'
+  - id: kt.sensitive-field-serialized
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-200
+    owasp: "A01:2021"
+    message: "A model field holding a secret (password, token, API key, SSN, PIN) is serialized to clients: it carries no serializer-exclusion marker (heuristic)"
+    fix: "Exclude the field from serialization (@JsonIgnore, [JsonIgnore], json:\"-\", $hidden, select: false) or keep it off response models."
+    pattern-either:
+      - { pattern: 'val $F: $T' }
+      - { pattern: 'var $F: $T' }
+      - { pattern: 'val $F: $T = $V' }
+      - { pattern: 'var $F: $T = $V' }
+      - { pattern: '@... val $F: $T', pattern-not: '@... @JsonIgnore @... val $F: $T' }
+      - { pattern: '@... var $F: $T', pattern-not: '@... @JsonIgnore @... var $F: $T' }
+      - { pattern: '@... val $F: $T = $V', pattern-not: '@... @JsonIgnore @... val $F: $T = $V' }
+      - { pattern: '@... var $F: $T = $V', pattern-not: '@... @JsonIgnore @... var $F: $T = $V' }
+    # Class-body properties of an entity (a local is inside a function, which holds no @Entity).
+    function-contains:
+      - '@Entity'
+      - '@Document'
+      - '@Document(...)'
+      - '@Table(...)'
+    constraints:
+      - { metavar: F, matches: '^(?:[Pp]assword(?:_?[Hh]ash|_?[Ss]alt)?|(?:hashed_|Hashed)[Pp]assword|[Ss]ecret|[Aa]pi_?[Kk]ey|[Ss]sn|SSN|[Pp]in|PIN)$' }
+  - id: kt.host-header-injection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: The request's Host header is used to build a link sent out-of-band (host header poisoning, e.g. password-reset links)
+    fix: Build absolute URLs from a configured base URL, never from the Host / X-Forwarded-Host header.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "request.getHeader(\"Host\")" }
+        - { pattern: "request.getHeader(\"X-Forwarded-Host\")" }
+        - { pattern: "request.serverName" }
+        - { pattern: "request.getServerName()" }
+        - { pattern: "request.requestURL" }
+      sinks:
+        - { pattern: "$MSG.setText($DATA, ...)" }
+        - { pattern: "$MSG.setContent($DATA, ...)" }
+  - id: kt.stacktrace-exposure
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: An exception's stack trace / error detail is sent back to the client
+    fix: Log the detail server-side and return a generic error message.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$E.stackTraceToString()" }
+        - { pattern: "ExceptionUtils.getStackTrace($E)" }
+      sinks:
+        - { pattern: "$RESP.writer.write($DATA)" }
+        - { pattern: "$RESP.writer.print($DATA)" }
+        - { pattern: "$RESP.getWriter().write($DATA)" }
+        - { pattern: "call.respondText($DATA, ...)" }
+        # Depth phase 2: a Spring @ExceptionHandler's returned value is the response body.
+        - { pattern: "return $DATA" }
+    # Sink-clause context operators are not applied, so the handler check is rule-level:
+    # every other sink matches itself here; `return` needs @ExceptionHandler on its function.
+    # Limits (final review M6): a new sink must be mirrored in this list or it never
+    # reports; `return $DATA` also reports where the same function writes $DATA to a writer.
+    function-contains:
+      - "$RESP.writer.write($DATA)"
+      - "$RESP.writer.print($DATA)"
+      - "$RESP.getWriter().write($DATA)"
+      - "call.respondText($DATA, ...)"
+      - "@ExceptionHandler"
+      - "@ExceptionHandler($X)"
+      - "@ExceptionHandler($X, ...)"
+  - id: kt.template-injection
+    severity: critical
+    languages: [kotlin]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a server-side template (template injection)
+    fix: Never build template TEXT from user input; pass user data only as template variables.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Template($N, StringReader($DATA), ...)" }
+        - { pattern: "Velocity.evaluate($C, $W, $TAG, $DATA)" }
+        - { pattern: "$E.evaluate($C, $W, $TAG, $DATA)" }
+        # Depth phase 1: Thymeleaf process(templateText, ctx) — with a StringTemplateResolver the name IS the template.
+        - { pattern: "$TE.process($DATA, ...)" }
+    constraints:
+      # process is a generic name: only a receiver named like a Thymeleaf TemplateEngine.
+      - { metavar: TE, matches: "([Tt]emplate[Ee]ngine|[Tt]hymeleaf)$" }
+  - id: kt.tainted-allocation
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-770
+    owasp: "A04:2021"
+    message: User-controlled size drives a memory allocation or repetition (resource exhaustion)
+    fix: Clamp user-supplied sizes to a fixed maximum before allocating.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "ByteArray($DATA)" }
+        - { pattern: "CharArray($DATA)" }
+        - { pattern: "IntArray($DATA)" }
+        - { pattern: "$S.repeat($DATA)" }
+        - { pattern: "ByteBuffer.allocate($DATA)" }
+      sanitizers:
+        - { pattern: "minOf($X, ...)" }
+        - { pattern: "Math.min($X, ...)" }
+        - { pattern: "$X.coerceAtMost($M)" }
+  - id: kt.nosql-injection
+    severity: high
+    languages: [kotlin]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data reaches a NoSQL query object (operator injection)
+    fix: Coerce query values to the expected scalar type (String/Number) and reject objects; never pass request bodies as filters.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "BasicQuery($DATA, ...)" }
+        - { pattern: "Document.parse($DATA)" }
+        - { pattern: "BasicDBObject.parse($DATA)" }
+        # Depth phase 1: KMongo JSON-string filters (find(String) extension, KMongoUtil.toBson).
+        - { pattern: "KMongoUtil.toBson($DATA)" }
+        - { pattern: "$COLL.find($KF, ...)" }
+        - { pattern: "$COLL.findOne($KF, ...)" }
+    constraints:
+      # find / findOne are generic names: only a receiver named like a Mongo collection
+      # (limit: a collection in a differently named variable, `users.find(json)`, is missed).
+      - { metavar: COLL, matches: "([Cc]ollection|[Cc]oll|[Cc]ol)$" }
+      # KMongo find/findOne filter ($KF — those two clauses only): the JSON-string form only;
+      # a typed filter (User::name eq x, Filters.eq(...)) is not a query document string.
+      - { metavar: KF, matches: "^(?!.*(::|Filters\\.|\\beq\\b|KMongoUtil\\.toBson))" }
+  - id: kt.file-inclusion
+    severity: critical
+    languages: [kotlin]
+    cwe: CWE-98
+    owasp: "A03:2021"
+    message: User-controlled data selects a server resource to include or forward to (file inclusion)
+    fix: Map the user's choice to a fixed allowlist of views; never pass request data to getRequestDispatcher.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$R.getRequestDispatcher($DATA)" }
+  - id: kt.unsafe-memory
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-787
+    owasp: "A04:2021"
+    message: "Memory is read, written or allocated through sun.misc.Unsafe with a request-controlled size or address"
+    fix: "Do not use Unsafe with request-derived values; bounds-check and prefer ByteBuffer."
+    constraints:
+      - { metavar: U, matches: "([Uu]nsafe|UNSAFE)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$U.allocateMemory($DATA)" }
+        - { pattern: "$U.reallocateMemory($A, $DATA)" }
+        - { pattern: "$U.setMemory($A, $DATA, $V)" }
+        - { pattern: "$U.copyMemory($S, $D, $DATA)" }
+  - id: kt.debug-enabled
+    severity: medium
+    languages: [kotlin]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug mode is enabled in code (WebView remote debugging, Spring Security debug)"
+    fix: "Disable debug mode in production (drive it from BuildConfig.DEBUG / environment config)."
+    pattern-either:
+      - { pattern: "WebView.setWebContentsDebuggingEnabled(true)" }
+      - { pattern: "web.debug(true)" }
+      # The implicit `it` only inside a WebSecurityCustomizer lambda (phase 0 review M6).
+      - { pattern: "it.debug(true)", pattern-inside: ["WebSecurityCustomizer { ... }"] }
+      - { pattern: "@EnableWebSecurity(debug = true)" }
+  - id: kt.autoescape-disabled
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-116
+    owasp: "A03:2021"
+    message: "Output auto-escaping is disabled in the template engine"
+    fix: "Keep auto-escaping on; escape explicitly (or sanitize) only where raw HTML is intended."
+    pattern-either:
+      - { pattern: "$C.setAutoEscapingPolicy(Configuration.DISABLE_AUTO_ESCAPING_POLICY)" }
+      - { pattern: "$C.autoEscapingPolicy = Configuration.DISABLE_AUTO_ESCAPING_POLICY" }
+      - { pattern: "$B.autoEscaping(false)" }
+  - id: kt.unbounded-read
+    severity: low
+    languages: [kotlin]
+    cwe: CWE-400
+    owasp: "A04:2021"
+    message: The whole request body is read into memory with no size limit
+    fix: "Bound the stream (BoundedInputStream / a Content-Length check) before reading it whole."
+    pattern-either:
+      - { pattern: "$R.inputStream.readBytes()" }
+      - { pattern: "$R.inputStream.readAllBytes()" }
+      - { pattern: "$R.getInputStream().readAllBytes()" }
+      - { pattern: "IOUtils.toByteArray($R.inputStream)" }
+      # Depth phase 5: Ktor reads the whole body of the handler's `call` (the
+      # framework's own ApplicationCall name) with no Content-Length check.
+      - pattern: "call.receiveText()"
+        function-not-contains: ["call.request.contentLength()"]
+      - pattern: "call.receive<ByteArray>()"
+        function-not-contains: ["call.request.contentLength()"]
+    constraints:
+      # The request's own stream, not a file / classpath resource.
+      - { metavar: R, matches: "[Rr]eq(uest)?$" }
+    function-not-contains:
+      - "BoundedInputStream(...)"

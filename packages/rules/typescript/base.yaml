@@ -1,0 +1,1699 @@
+# Shared source set (Plan 7 Task 2): every taint rule in this pack inherits
+# these (a rule opts out with `inherit-sources: false`). Rules list only what is
+# specific to them — sinks, sanitizers, and (java) parameter-annotation sources,
+# which extends-sources cannot carry.
+extends-sources:
+  languages: [typescript, tsx, javascript]
+  sources:
+    - { pattern: "req.query.$X" }
+    - { pattern: "req.body.$X" }
+    - { pattern: "req.params.$X" }
+    - { pattern: "req.cookies.$X" }
+    - { pattern: "req.headers.$X" }
+    - { pattern: "req.get($X)" }
+    - { pattern: "req.query" }
+    - { pattern: "req.body" }
+    - { pattern: "location.hash" }
+    - { pattern: "location.search" }
+    - { pattern: "document.URL" }
+    - { pattern: "document.referrer" }
+    - { pattern: "window.name" }
+    - { pattern: "event.data" }
+rules:
+  - id: js.eval-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-95
+    owasp: "A03:2021"
+    message: eval() on dynamic input executes arbitrary code
+    fix: Avoid eval; use JSON.parse or explicit dispatch tables.
+    pattern: eval($X)
+  - id: js.weak-hash-md5
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: MD5 is cryptographically broken; use sha256 or stronger
+    pattern-either:
+      - { pattern: "crypto.createHash(\"md5\")" }
+      # Depth parity (phase 4): crypto-js one-shot digest / HMAC, and the md5
+      # npm package (a bare call is that package only when the file imports it).
+      - { pattern: "CryptoJS.MD5(...)" }
+      - { pattern: "CryptoJS.HmacMD5(...)" }
+      - { pattern: "CryptoJS.algo.MD5.create(...)" }
+      - pattern: "$MD5F($X)"
+        file-contains: ['import $MD5F from "md5"', 'const $MD5F = require("md5")', 'var $MD5F = require("md5")', 'let $MD5F = require("md5")']
+  - id: js.cmd-injection
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    message: User-controlled data reaches child-process execution
+    fix: Use execFile with an argument array instead of exec with a string.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "exec($DATA)" }
+        - { pattern: "exec($DATA, ...)" }
+        - { pattern: "execSync($DATA)" }
+        - { pattern: "child_process.exec($DATA, ...)" }
+        # Depth parity (phase 1): execSync with options; spawn / spawnSync /
+        # execFile only when a shell parses the command string ($SH is not false).
+        - { pattern: "execSync($DATA, ...)" }
+        - { pattern: "child_process.execSync($DATA, ...)" }
+        - { pattern: "$SPAWN($DATA, { ..., shell: $SH, ... })" }
+        - { pattern: "$SPAWN($DATA, $ARGV, { ..., shell: $SH, ... }, ...)" }
+        - { pattern: "child_process.$SPAWN($DATA, { ..., shell: $SH, ... })" }
+        - { pattern: "child_process.$SPAWN($DATA, $ARGV, { ..., shell: $SH, ... }, ...)" }
+        # execa's command-string APIs; shelljs runs its string through the shell.
+        - { pattern: "execaCommand($DATA, ...)" }
+        - { pattern: "execaCommandSync($DATA, ...)" }
+        - { pattern: "$SHJS.exec($DATA, ...)" }
+      sanitizers:
+        - { pattern: "shellEscape($DATA)" }
+    constraints:
+      - { metavar: SPAWN, matches: "^(spawn|spawnSync|execFile|execFileSync)$" }
+      - { metavar: SH, matches: "^(?!false$)" }
+      - { metavar: SHJS, matches: "^(shell|shelljs|sh)$" }
+  - id: js.sql-injection
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: User-controlled data reaches a SQL query sink
+    fix: Use parameterized queries.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$DB.query($DATA)" }
+        - { pattern: "$DB.query($DATA, ...)" }
+        - { pattern: "$DB.raw($DATA, ...)" }
+        - { pattern: "$P.$queryRawUnsafe($DATA, ...)" }
+        - { pattern: "$P.$executeRawUnsafe($DATA, ...)" }
+  - id: js.open-redirect
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: User-controlled value reaches res.redirect (open redirect)
+    fix: Validate the target against an allowlist of relative paths.
+    taint:
+      # Depth parity (phase 2): Koa (ctx.*) and Fastify (request.*) request data.
+      sources:
+        - { pattern: "ctx.query.$X" }
+        - { pattern: "ctx.request.query.$X" }
+        - { pattern: "ctx.request.body.$X" }
+        - { pattern: "ctx.params.$X" }
+        - { pattern: "ctx.headers.$X" }
+        - { pattern: "ctx.get($X)" }
+        - { pattern: "request.query.$X" }
+        - { pattern: "request.body.$X" }
+        - { pattern: "request.params.$X" }
+        - { pattern: "request.headers.$X" }
+      sinks:
+        - { pattern: "res.redirect($DATA)" }
+        - { pattern: "res.redirect($CODE, $DATA)" }
+        - { pattern: "res.location($DATA)" }
+        - { pattern: "window.location = $DATA" }
+        - { pattern: "window.location.href = $DATA" }
+        - { pattern: "location.href = $DATA" }
+        - { pattern: "location.assign($DATA)" }
+        - { pattern: "location.replace($DATA)" }
+        # Depth parity (phase 2): Koa ctx.redirect, Fastify reply.redirect
+        # (v4 takes (code, url); v5 takes (url, code)).
+        - { pattern: "ctx.redirect($DATA)" }
+        - { pattern: "ctx.redirect($DATA, $ALT)" }
+        - { pattern: "ctx.response.redirect($DATA)" }
+        - { pattern: "reply.redirect($DATA)" }
+        - { pattern: "reply.redirect($CODE, $DATA)" }
+        - { pattern: "reply.redirect($DATA, $CODE)" }
+  - id: js.ssrf
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: User-controlled URL reaches an outbound HTTP request (SSRF)
+    fix: Validate the URL against an allowlist of hosts before fetching.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "fetch($DATA, ...)" }
+        - { pattern: "fetch($DATA)" }
+        - { pattern: "axios.get($DATA, ...)" }
+        - { pattern: "axios($DATA)" }
+        - { pattern: "needle.get($DATA, ...)" }
+        - { pattern: "http.get($DATA, ...)" }
+        - { pattern: "https.get($DATA, ...)" }
+        # Depth parity (phase 2): got(url) / got.<verb>(url); superagent (commonly
+        # imported as `request`) .<verb>(url).
+        - { pattern: "got($DATA)" }
+        - { pattern: "got($DATA, ...)" }
+        - { pattern: "got.$GOTM($DATA, ...)" }
+        - { pattern: "$SA.$SAM($DATA)" }
+        - { pattern: "$SA.$SAM($DATA, ...)" }
+    constraints:
+      - { metavar: GOTM, matches: "^(get|post|put|patch|delete|head|stream|paginate)$" }
+      - { metavar: SA, matches: "^(superagent|request)$" }
+      - { metavar: SAM, matches: "^(get|post|put|patch|del|delete|head|options)$" }
+  - id: js.nosql-where-injection
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data reaches a MongoDB $where clause (NoSQL injection)
+    fix: Express the predicate with query operators instead of $where JavaScript.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "({ $where: $DATA })" }
+        # Depth parity (phase 1): Mongoose Query.prototype.$where(js).
+        - { pattern: "$Q.$where($DATA)" }
+  - id: js.xss-response
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data written to the HTTP response without encoding (XSS)
+    fix: HTML-encode user data or use a templating engine with auto-escaping.
+    taint:
+      # Depth parity (phase 2): Koa (ctx.*) and Fastify (request.*) request data.
+      sources:
+        - { pattern: "ctx.query.$X" }
+        - { pattern: "ctx.request.query.$X" }
+        - { pattern: "ctx.request.body.$X" }
+        - { pattern: "ctx.params.$X" }
+        - { pattern: "ctx.headers.$X" }
+        - { pattern: "ctx.get($X)" }
+        - { pattern: "request.query.$X" }
+        - { pattern: "request.body.$X" }
+        - { pattern: "request.params.$X" }
+        - { pattern: "request.headers.$X" }
+      sinks:
+        - { pattern: "res.send($DATA)" }
+        - { pattern: "res.write($DATA)" }
+        - { pattern: "$EL.innerHTML = $DATA" }
+        # Depth parity (phase 2): Koa serves a string body that starts with "<" as
+        # text/html; Fastify only when the reply's content type is set to HTML
+        # (a bare reply.send(string) is text/plain).
+        # An object / array body is serialised as JSON, so only a string-shaped
+        # right-hand side ($KB, the whole match is the taint slot) is a sink: a
+        # string / template literal, a concatenation, a string method result, a
+        # request field, or an html-named variable. Limit: a string body held in a
+        # variable with another name (`ctx.body = page`) is a FN.
+        - { pattern: "ctx.body = $KB", pattern-not: "ctx.body = { ... }" }
+        - { pattern: "ctx.response.body = $KB", pattern-not: "ctx.response.body = { ... }" }
+        - { pattern: "reply.type($FCT).send($DATA)" }
+        - { pattern: "reply.header($FHN, $FCT).send($DATA)" }
+        - { pattern: "reply.code($FC).type($FCT).send($DATA)" }
+        - { pattern: "reply.status($FC).type($FCT).send($DATA)" }
+      sanitizers:
+        - { pattern: "escapeHtml($X)" }
+        - { pattern: "he.encode($X, ...)" }
+        - { pattern: "he.escape($X)" }
+        - { pattern: "validator.escape($X)" }
+        - { pattern: "_.escape($X)" }
+        - { pattern: "DOMPurify.sanitize($X, ...)" }
+    constraints:
+      - { metavar: FCT, matches: "text/html" }
+      - { metavar: FHN, matches: "^[\"'`][Cc]ontent-[Tt]ype[\"'`]$" }
+      - { metavar: KB, matches: "^(?![\\[{]|JSON\\.stringify\\()([\"'`]|ctx\\.(query|request|params|headers|get)\\b|\\w*[Hh]tml\\w*$|[\\s\\S]*\\+|[\\s\\S]*\\.(join|replace|replaceAll|toString|trim|concat)\\()" }
+  - id: js.dynamic-code
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-95
+    owasp: "A03:2021"
+    message: "Code is built from a string (new Function, or a string passed to setTimeout/setInterval)"
+    fix: Use direct function references; never build code from strings.
+    # One rule since Plan 8 Task 1 (pattern-either): formerly js.dynamic-code,
+    # js.dynamic-code-interval and js.dynamic-code-timer. The string-literal
+    # constraint binds only the timer entries' $F (a constraint on a metavar an
+    # entry does not bind passes vacuously).
+    pattern-either:
+      - { pattern: "new Function($X)" }
+      - { pattern: "setInterval($F, ...)" }
+      - { pattern: "setTimeout($F, ...)" }
+    constraints:
+      - { metavar: F, matches: "^[\"'`]" }
+  - id: js.weak-hash-sha1
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: SHA-1 is cryptographically broken; use sha256 or stronger
+    pattern-either:
+      - { pattern: "crypto.createHash(\"sha1\")" }
+      # Depth parity (phase 4): crypto-js one-shot digest / HMAC.
+      - { pattern: "CryptoJS.SHA1(...)" }
+      - { pattern: "CryptoJS.HmacSHA1(...)" }
+      - { pattern: "CryptoJS.algo.SHA1.create(...)" }
+  - id: js.path-traversal
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: User-controlled data selects a filesystem path (path traversal)
+    fix: Reduce the name to its final component (basename) and resolve it under a fixed directory; never pass request data as a path.
+    taint:
+      # Depth parity (phase 3): Koa (ctx.*) and Fastify (request.*) request data.
+      sources:
+        - { pattern: "ctx.query.$X" }
+        - { pattern: "ctx.request.query.$X" }
+        - { pattern: "ctx.request.body.$X" }
+        - { pattern: "ctx.params.$X" }
+        - { pattern: "ctx.headers.$X" }
+        - { pattern: "ctx.get($X)" }
+        - { pattern: "request.query.$X" }
+        - { pattern: "request.body.$X" }
+        - { pattern: "request.params.$X" }
+        - { pattern: "request.headers.$X" }
+      sinks:
+        - { pattern: "fs.readFile($DATA, ...)" }
+        - { pattern: "fs.readFileSync($DATA, ...)" }
+        - { pattern: "fs.createReadStream($DATA, ...)" }
+        - { pattern: "fs.promises.readFile($DATA, ...)" }
+        - { pattern: "res.sendFile($DATA, ...)" }
+        - { pattern: "res.download($DATA, ...)" }
+        - { pattern: "fs.unlink($DATA, ...)" }
+        - { pattern: "fs.unlinkSync($DATA)" }
+        - { pattern: "fs.rmSync($DATA, ...)" }
+        # Depth parity (phase 3): bare calls imported from fs/promises / node:fs
+        # (a receiver call such as bucket.readFile(...) is not matched). Only
+        # when THIS file imports that name from fs (fix pass): a same-file
+        # function or an application helper of the same name (an OAuth
+        # `unlink(provider)`) is not the fs call. An aliased import
+        # (`import { unlink as rm }`) is not followed.
+        - pattern: "$BFS($DATA, ...)"
+          file-contains:
+            - 'import { ..., $BFS, ... } from "fs"'
+            - 'import { ..., $BFS, ... } from "fs/promises"'
+            - 'import { ..., $BFS, ... } from "node:fs"'
+            - 'import { ..., $BFS, ... } from "node:fs/promises"'
+            - 'const { ..., $BFS, ... } = require("fs")'
+            - 'const { ..., $BFS, ... } = require("fs/promises")'
+            - 'const { ..., $BFS, ... } = require("node:fs")'
+            - 'const { ..., $BFS, ... } = require("node:fs/promises")'
+        # koa-send (first argument is the Koa context) and @fastify/static.
+        - { pattern: "send(ctx, $DATA, ...)" }
+        - { pattern: "reply.sendFile($DATA, ...)" }
+      sanitizers:
+        - { pattern: "path.basename($X, ...)" }
+    constraints:
+      - { metavar: BFS, matches: "^(readFile|readFileSync|createReadStream|unlink|unlinkSync)$" }
+  - id: js.file-write
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: User-controlled data selects the path of a file write
+    fix: Choose write destinations server-side; reduce any user-supplied name to its basename under a fixed directory.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "fs.writeFile($DATA, ...)" }
+        - { pattern: "fs.writeFileSync($DATA, ...)" }
+        - { pattern: "fs.appendFile($DATA, ...)" }
+        - { pattern: "fs.appendFileSync($DATA, ...)" }
+        - { pattern: "fs.createWriteStream($DATA, ...)" }
+        - { pattern: "fs.promises.writeFile($DATA, ...)" }
+        - { pattern: "fs.rename($S, $DATA, ...)" }
+        - { pattern: "fs.renameSync($S, $DATA)" }
+        # Depth parity (phase 3): fs-extra (imported as fse / fsExtra / fs).
+        - { pattern: "$FSX.$FSXW($DATA, ...)" }
+        - { pattern: "$FSX.$FSXMV($S, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "path.basename($X, ...)" }
+    constraints:
+      - { metavar: FSX, matches: "^(fs|fse|fsExtra|fsx|fsextra)$" }
+      - { metavar: FSXW, matches: "^(outputFile|outputFileSync|outputJson|outputJsonSync|outputJSON|outputJSONSync|writeJson|writeJsonSync|writeJSON|writeJSONSync)$" }
+      - { metavar: FSXMV, matches: "^(move|moveSync|copy|copySync)$" }
+  - id: js.file-upload-path
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-434
+    owasp: "A04:2021"
+    message: An uploaded file's client-supplied name selects where it is written
+    fix: Store uploads under a server-generated name, or at least the basename of the client name, inside a fixed directory.
+    # Own sources: the CLIENT-SUPPLIED upload name (multer / express-fileupload).
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$F.originalname" }
+        - { pattern: "req.files.$X.name" }
+        # Depth parity (phase 3): formidable's client name; busboy's on('file')
+        # info argument (the documented parameter name).
+        - { pattern: "$F.originalFilename" }
+        - { pattern: "info.filename" }
+      sinks:
+        - { pattern: "fs.writeFile($DATA, ...)" }
+        - { pattern: "fs.writeFileSync($DATA, ...)" }
+        - { pattern: "fs.appendFile($DATA, ...)" }
+        - { pattern: "fs.appendFileSync($DATA, ...)" }
+        - { pattern: "fs.createWriteStream($DATA, ...)" }
+        - { pattern: "fs.promises.writeFile($DATA, ...)" }
+        - { pattern: "fs.rename($S, $DATA, ...)" }
+        - { pattern: "fs.renameSync($S, $DATA)" }
+        # Depth parity (phase 3): express-fileupload's UploadedFile.mv(dest).
+        - { pattern: "$UP.mv($DATA, ...)" }
+      sanitizers:
+        - { pattern: "path.basename($X, ...)" }
+  - id: js.file-inclusion
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-98
+    owasp: "A03:2021"
+    message: User-controlled data selects a module to load (code inclusion)
+    fix: Load modules only from a fixed allowlist keyed by the user's choice; never pass request data to require/import.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "require($DATA)" }
+        - { pattern: "import($DATA)" }
+  - id: js.xss-dom
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data is written into the DOM as HTML (DOM-based XSS)
+    fix: Use textContent / setAttribute, or sanitize with DOMPurify before inserting HTML.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$EL.outerHTML = $DATA" }
+        - { pattern: "document.write($DATA)" }
+        - { pattern: "document.writeln($DATA)" }
+        - { pattern: "$EL.insertAdjacentHTML($P, $DATA)" }
+        # Depth parity (phase 2): React's dangerouslySetInnerHTML={{ __html: x }}
+        # (the { __html } object exists only for that prop).
+        - { pattern: "({ __html: $DATA })" }
+        - { pattern: "$(...).html($DATA)" }
+        - { pattern: "$(...).append($DATA)" }
+      sanitizers:
+        - { pattern: "escapeHtml($X)" }
+        - { pattern: "he.encode($X, ...)" }
+        - { pattern: "he.escape($X)" }
+        - { pattern: "validator.escape($X)" }
+        - { pattern: "_.escape($X)" }
+        - { pattern: "DOMPurify.sanitize($X, ...)" }
+  - id: js.template-injection
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a server-side template (template injection)
+    fix: Never build template TEXT from user input; pass user data only as template variables.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "ejs.render($DATA, ...)" }
+        - { pattern: "ejs.compile($DATA, ...)" }
+        - { pattern: "pug.render($DATA, ...)" }
+        - { pattern: "pug.compile($DATA, ...)" }
+        - { pattern: "Handlebars.compile($DATA, ...)" }
+        - { pattern: "nunjucks.renderString($DATA, ...)" }
+        - { pattern: "_.template($DATA, ...)" }
+        # Depth parity (phase 1): mustache.js compiles its first argument.
+        - { pattern: "Mustache.render($DATA, ...)" }
+        - { pattern: "mustache.render($DATA, ...)" }
+        - { pattern: "Mustache.parse($DATA, ...)" }
+  - id: js.client-template-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data bypasses the framework's template sanitizer or is compiled as a client template
+    fix: Do not mark untrusted values as trusted HTML/URL/script; never compile user data as a template.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$S.bypassSecurityTrustHtml($DATA)" }
+        - { pattern: "$S.bypassSecurityTrustScript($DATA)" }
+        - { pattern: "$S.bypassSecurityTrustUrl($DATA)" }
+        - { pattern: "$S.bypassSecurityTrustResourceUrl($DATA)" }
+        - { pattern: "$S.bypassSecurityTrustStyle($DATA)" }
+        - { pattern: "Vue.compile($DATA)" }
+        # Depth parity (phase 5): AngularJS strict contextual escaping bypass
+        # (`$sce` is the injected service's fixed name).
+        - { pattern: "$sce.trustAsHtml($DATA)" }
+        - { pattern: "$sce.trustAsResourceUrl($DATA)" }
+        - { pattern: "$sce.trustAsUrl($DATA)" }
+        - { pattern: "$sce.trustAsJs($DATA)" }
+        - { pattern: "$sce.trustAs($CTX, $DATA)" }
+      sanitizers:
+        - { pattern: "$sanitize($X)" }
+  - id: js.ldap-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: User-controlled data is built into an LDAP search filter (LDAP injection)
+    fix: Escape filter values with the library's LDAP filter encoder before building the filter.
+    constraints:
+      - { metavar: C, matches: "^(client|[A-Za-z_]*[Ll]dap[A-Za-z_]*)$" }
+      - { metavar: AD, matches: "^(ad|[A-Za-z_]*[Aa]ctive[Dd]irectory[A-Za-z_]*)$" }
+      - { metavar: ADCALL, matches: "^(find|findUser|findUsers|findGroup|findGroups|findDeletedObjects|getGroupMembershipForUser|isUserMemberOf|userExists|groupExists)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$C.search($BASE, $DATA, ...)" }
+        # Depth parity (phase 1): activedirectory builds its LDAP filter from the argument.
+        - { pattern: "$AD.$ADCALL($DATA, ...)" }
+      sanitizers:
+        - { pattern: "escapeLdapFilter($X)" }
+        - { pattern: "ldapEscape.filter($X, ...)" }
+  - id: js.xpath-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: User-controlled data is built into an XPath expression (XPath injection)
+    fix: Use XPath variables / parameterized expressions; never concatenate user input into the expression text.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "xpath.select($DATA, ...)" }
+        - { pattern: "xpath.select1($DATA, ...)" }
+        - { pattern: "document.evaluate($DATA, ...)" }
+        # Depth parity (phase 1): libxmljs Document / Element find() / get()
+        # (find also on a bare `doc`; get only on an XML-named receiver, since
+        # a Mongoose / Firestore document's get() takes a field path).
+        - { pattern: "$XDOC.find($DATA, ...)" }
+        - { pattern: "$XML.get($DATA, ...)" }
+        - { pattern: "libxmljs.parseXml(...).find($DATA, ...)" }
+        - { pattern: "libxmljs.parseXml(...).get($DATA, ...)" }
+        # fontoxpath's evaluateXPath* family evaluates its first argument.
+        - { pattern: "$FXP($DATA, ...)" }
+        - { pattern: "fontoxpath.$FXP($DATA, ...)" }
+    constraints:
+      - { metavar: XDOC, matches: "^(doc|[A-Za-z_]*[Xx]ml[A-Za-z_]*)$" }
+      - { metavar: XML, matches: "^[A-Za-z_]*[Xx]ml[A-Za-z_]*$" }
+      - { metavar: FXP, matches: "^evaluateXPath(To(Nodes|FirstNode|String|Strings|Number|Numbers|Boolean|Array|Map|AsyncIterator))?$" }
+      # An arrow / function literal is Array.prototype.find's predicate, never an XPath
+      # expression (inert for the string-expression sinks).
+      - { metavar: DATA, matches: "^(?!(async\\s+)?(\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>)(?!(async\\s+)?function\\b)" }
+  - id: js.nosql-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data reaches a NoSQL query object (operator injection)
+    fix: Coerce query values to the expected scalar type (String/Number) and reject objects; never pass request bodies as filters.
+    # Receivers named like a Mongoose model (Capitalized), a collection or db.* — an ARRAY's find() is not a query.
+    constraints:
+      - { metavar: M, matches: "^([A-Z]\\w*|.*([Cc]ollection|[Mm]odel)\\w*|db\\..*)$" }
+      # A Sequelize finder's options object (where / include / attributes) is SQL with
+      # bound values, not a Mongo operator filter.
+      - { metavar: DATA, matches: "^(?![\\s\\S]*\\b(where|include|attributes)\\s*:)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$M.find($DATA, ...)" }
+        - { pattern: "$M.findOne($DATA, ...)" }
+        - { pattern: "$M.findOneAndUpdate($DATA, ...)" }
+        - { pattern: "$M.updateOne($DATA, ...)" }
+        - { pattern: "$M.updateMany($DATA, ...)" }
+        - { pattern: "$M.deleteOne($DATA, ...)" }
+        - { pattern: "$M.deleteMany($DATA, ...)" }
+        - { pattern: "$M.countDocuments($DATA, ...)" }
+        # Depth parity (phase 1): a request-supplied aggregation pipeline.
+        - { pattern: "$M.aggregate($DATA, ...)" }
+      sanitizers:
+        - { pattern: "String($X)" }
+        - { pattern: "mongoSanitize.sanitize($X, ...)" }
+  - id: js.graphql-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data is concatenated into a GraphQL document (GraphQL injection)
+    fix: Keep the GraphQL document constant and pass user data as variables.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "graphql($S, $DATA, ...)" }
+        - { pattern: "graphqlSync($S, $DATA, ...)" }
+        # Depth parity (phase 1): graphql-request — request(endpoint, document)
+        # with a GraphQL-looking endpoint, or a GraphQLClient-named client.
+        - { pattern: "request($GQLURL, $DATA, ...)" }
+        - { pattern: "rawRequest($GQLURL, $DATA, ...)" }
+        - { pattern: "$GQLC.request($DATA, ...)" }
+        - { pattern: "$GQLC.rawRequest($DATA, ...)" }
+    constraints:
+      - { metavar: GQLURL, matches: "([Gg][Rr][Aa][Pp][Hh][Qq][Ll]|[Gg][Qq][Ll])" }
+      - { metavar: GQLC, matches: "^[A-Za-z_.]*([Gg]raph[Qq][Ll]|[Gg]ql)[A-Za-z_]*$" }
+  - id: js.header-injection
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTTP response header (response splitting if the runtime does not reject CR/LF)
+    fix: Validate header values against the expected format and strip CR/LF; prefer framework APIs that encode values.
+    # Access-Control-Allow-Origin is js.cors-reflection's; cookie setters encode values.
+    constraints:
+      - { metavar: N, matches: "^(?!.*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin)" }
+    taint:
+      # Depth parity (phase 1): Koa (ctx.*) and Fastify (request.*) request data.
+      sources:
+        - { pattern: "ctx.query.$X" }
+        - { pattern: "ctx.request.query.$X" }
+        - { pattern: "ctx.request.body.$X" }
+        - { pattern: "ctx.params.$X" }
+        - { pattern: "ctx.headers.$X" }
+        - { pattern: "ctx.get($X)" }
+        - { pattern: "request.query.$X" }
+        - { pattern: "request.body.$X" }
+        - { pattern: "request.params.$X" }
+        - { pattern: "request.headers.$X" }
+      sinks:
+        - { pattern: "res.setHeader($N, $DATA)" }
+        - { pattern: "res.set($N, $DATA)" }
+        - { pattern: "res.header($N, $DATA)" }
+        - { pattern: "res.append($N, $DATA)" }
+        # Depth parity (phase 1): Koa ctx.set / ctx.append, Fastify reply.header.
+        - { pattern: "ctx.set($N, $DATA)" }
+        - { pattern: "ctx.append($N, $DATA)" }
+        - { pattern: "ctx.response.set($N, $DATA)" }
+        - { pattern: "reply.header($N, $DATA)" }
+  - id: js.host-header-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: The request's Host header is used to build a link sent out-of-band (host header poisoning, e.g. password-reset links)
+    fix: Build absolute URLs from a configured base URL, never from the Host / X-Forwarded-Host header.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "req.headers.host" }
+        - { pattern: "req.hostname" }
+        - { pattern: "req.get(\"host\")" }
+        - { pattern: "req.headers[\"x-forwarded-host\"]" }
+      sinks:
+        - { pattern: "$T.sendMail($DATA, ...)" }
+        # Depth parity (phase 2): @sendgrid/mail's send / sendMultiple.
+        - { pattern: "$SG.$SGM($DATA, ...)" }
+    constraints:
+      - { metavar: SG, matches: "^(sgMail|sgmail|sendgrid|sendGrid|sendgridMail|sendGridMail)$" }
+      - { metavar: SGM, matches: "^(send|sendMultiple)$" }
+  - id: js.cors-reflection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)
+    fix: Compare the Origin against an allowlist and emit only allowlisted values.
+    inherit-sources: false
+    constraints:
+      - { metavar: N, matches: "[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin" }
+    taint:
+      sources:
+        - { pattern: "req.headers.origin" }
+        - { pattern: "req.get(\"origin\")" }
+        - { pattern: "req.header(\"origin\")" }
+        # Depth parity (phase 2): Koa's Origin header.
+        - { pattern: "ctx.get(\"origin\")" }
+        - { pattern: "ctx.get(\"Origin\")" }
+        - { pattern: "ctx.headers.origin" }
+        - { pattern: "ctx.header.origin" }
+        - { pattern: "ctx.request.headers.origin" }
+        - { pattern: "ctx.request.header.origin" }
+        - { pattern: "ctx.request.get(\"origin\")" }
+        - { pattern: "ctx.request.get(\"Origin\")" }
+      sinks:
+        - { pattern: "res.setHeader($N, $DATA)" }
+        - { pattern: "res.set($N, $DATA)" }
+        - { pattern: "res.header($N, $DATA)" }
+        - { pattern: "res.append($N, $DATA)" }
+        # Depth parity (phase 2): Koa ctx.set / ctx.response.set.
+        - { pattern: "ctx.set($N, $DATA)" }
+        - { pattern: "ctx.response.set($N, $DATA)" }
+  - id: js.deserialization
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: Untrusted data is deserialized by an object-instantiating deserializer
+    fix: Deserialize untrusted input only with data-only formats (JSON) or type-restricted safe loaders.
+    # js-yaml's load() is SAFE since v4 (2021) and the version is invisible to a syntactic
+    # rule, so it is deliberately not a sink.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "serialize.unserialize($DATA)" }
+        - { pattern: "$S.unserialize($DATA)" }
+        - { pattern: "funcster.deepDeserialize($DATA, ...)" }
+        # Depth parity (phase 3): Cryo revives functions / prototypes.
+        - { pattern: "Cryo.parse($DATA, ...)" }
+      sanitizers:
+        # File CONTENT read from the server is not attacker data merely because a
+        # request value chose the path (that is js.path-traversal's concern).
+        - { pattern: "fs.readFileSync($X, ...)" }
+        - { pattern: "fs.readFile($X, ...)" }
+        - { pattern: "fs.promises.readFile($X, ...)" }
+  - id: js.code-injection
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-94
+    owasp: "A03:2021"
+    message: Untrusted data is executed as code (code injection / sandbox escape)
+    fix: Never evaluate user input as code; sandboxes such as node:vm are not a security boundary.
+    constraints:
+      - { metavar: VM, matches: "^(new VM|new NodeVM|vm|[Ss]andbox)" }
+      - { metavar: IVM, matches: "^([A-Za-z_]*[Cc]ontext|[A-Za-z_]*[Ii]solate)$" }
+      - { metavar: IVMCALL, matches: "^(eval|evalSync|evalIgnored|compileScript|compileScriptSync|evalClosure|evalClosureSync)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "vm.runInNewContext($DATA, ...)" }
+        - { pattern: "vm.runInContext($DATA, ...)" }
+        - { pattern: "vm.runInThisContext($DATA, ...)" }
+        - { pattern: "new vm.Script($DATA, ...)" }
+        - { pattern: "vm.compileFunction($DATA, ...)" }
+        - { pattern: "$VM.run($DATA, ...)" }
+        # Depth parity (phase 1): isolated-vm Context / Isolate.
+        - { pattern: "$IVM.$IVMCALL($DATA, ...)" }
+  - id: js.prototype-pollution
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-1321
+    owasp: "A08:2021"
+    message: Untrusted object/keys are deep-merged or assigned by path (prototype pollution)
+    fix: Deep-merge only validated objects; reject __proto__/constructor/prototype keys; prefer Object.create(null) targets.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "_.merge($T, $DATA, ...)" }
+        - { pattern: "_.mergeWith($T, $DATA, ...)" }
+        - { pattern: "_.defaultsDeep($T, $DATA, ...)" }
+        - { pattern: "_.set($T, $DATA, ...)" }
+        - { pattern: "_.setWith($T, $DATA, ...)" }
+        - { pattern: "$.extend(true, $T, $DATA, ...)" }
+        - { pattern: "deepmerge($T, $DATA, ...)" }
+        # Depth parity (phase 5): dot-prop / set-value assign by a tainted PATH
+        # (the second argument). A bare call only when this file imports it.
+        - { pattern: "dotProp.set($T, $DATA, ...)" }
+        - pattern: "$DPROP.set($T, $DATA, ...)"
+          file-contains: ['import $DPROP from "dot-prop"', 'const $DPROP = require("dot-prop")']
+        - pattern: "setProperty($T, $DATA, ...)"
+          file-contains: ['import { ..., setProperty, ... } from "dot-prop"', 'const { ..., setProperty, ... } = require("dot-prop")']
+        - pattern: "$SETV($T, $DATA, ...)"
+          file-contains: ['import $SETV from "set-value"', 'const $SETV = require("set-value")', 'var $SETV = require("set-value")', 'let $SETV = require("set-value")']
+  - id: js.unsafe-reflection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: Untrusted data selects a class, method or function to invoke (unsafe reflection)
+    fix: Map user input to an allowlist of handlers; never resolve classes/methods by user-supplied name.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "global[$DATA]" }
+        - { pattern: "window[$DATA]" }
+        - { pattern: "globalThis[$DATA]" }
+  - id: js.regex-injection
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a regular expression (ReDoS / regex injection)
+    fix: Escape user input before embedding it in a pattern (Pattern.quote / re.escape / QuoteMeta).
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "new RegExp($DATA, ...)" }
+        - { pattern: "RegExp($DATA, ...)" }
+      sanitizers:
+        - { pattern: "_.escapeRegExp($X)" }
+        - { pattern: "escapeRegExp($X)" }
+        - { pattern: "escapeStringRegexp($X)" }
+  - id: js.format-string
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: User-controlled data is used as a format string
+    fix: Use a constant format string and pass user data only as arguments.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "util.format($DATA, ...)" }
+        - { pattern: "util.formatWithOptions($O, $DATA, ...)" }
+        # Depth parity (phase 1): console.* formats its first argument (util.format)
+        # only when further arguments follow it.
+        - { pattern: "console.$CLV($DATA, $ARG, ...)" }
+    constraints:
+      - { metavar: CLV, matches: "^(log|info|warn|error|debug|trace)$" }
+  - id: js.tainted-allocation
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-770
+    owasp: "A04:2021"
+    message: User-controlled size drives a memory allocation or repetition (resource exhaustion)
+    fix: Clamp user-supplied sizes to a fixed maximum before allocating.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Buffer.alloc($DATA, ...)" }
+        - { pattern: "Buffer.allocUnsafe($DATA)" }
+        - { pattern: "new Array($DATA)" }
+        - { pattern: "$S.repeat($DATA)" }
+      sanitizers:
+        - { pattern: "Math.min($X, ...)" }
+  - id: js.sensitive-log
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, SSN, card number) is written to a log (privacy violation)"
+    fix: Never log passwords, tokens or secrets; log only non-sensitive identifiers.
+    # Own sources: request fields NAMED like credentials; logging the rest is not a finding.
+    inherit-sources: false
+    constraints:
+      - { metavar: LV, matches: "^(log|info|warn|error|debug|trace)$" }
+      - { metavar: LOG, matches: "^(log|logger|LOG|LOGGER|_log|_logger|this\\.log(ger)?)$" }
+    taint:
+      # A secret field taints its object, not the object's other fields (Plan 13).
+      field-reads-clean: true
+      sources:
+        - { pattern: "req.headers.authorization" }
+        - { pattern: "req.get(\"authorization\")" }
+        - { pattern: "req.body.password" }
+        - { pattern: "req.query.password" }
+        - { pattern: "req.body.passwd" }
+        - { pattern: "req.query.passwd" }
+        - { pattern: "req.body.pwd" }
+        - { pattern: "req.query.pwd" }
+        - { pattern: "req.body.pass" }
+        - { pattern: "req.query.pass" }
+        - { pattern: "req.body.secret" }
+        - { pattern: "req.query.secret" }
+        - { pattern: "req.body.token" }
+        - { pattern: "req.query.token" }
+        - { pattern: "req.body.apiKey" }
+        - { pattern: "req.query.apiKey" }
+        - { pattern: "req.body.api_key" }
+        - { pattern: "req.query.api_key" }
+        - { pattern: "req.body.creditCard" }
+        - { pattern: "req.query.creditCard" }
+        - { pattern: "req.body.ssn" }
+        - { pattern: "req.query.ssn" }
+        - { pattern: "req.body.cvv" }
+        - { pattern: "req.query.cvv" }
+        # Plan 12: property / getter reads NAMED like a secret or personal identifier (heuristic).
+        - { pattern: '$X.password' }
+        - { pattern: '$X.ssn' }
+        - { pattern: '$X.cardNumber' }
+        - { pattern: '$X.token' }
+        - { pattern: '$X.secret' }
+        - { pattern: '$X.apiKey' }
+      sinks:
+        - { pattern: "console.log(...)" }
+        - { pattern: "console.info(...)" }
+        - { pattern: "console.warn(...)" }
+        - { pattern: "console.error(...)" }
+        - { pattern: "console.debug(...)" }
+        - { pattern: "$LOG.info(...)" }
+        - { pattern: "$LOG.debug(...)" }
+        - { pattern: "$LOG.warn(...)" }
+        - { pattern: "$LOG.error(...)" }
+        - { pattern: "$LOG.log(...)" }
+        - { pattern: 'console.$LV(...)' }
+        - { pattern: 'logger.$LV(...)' }
+      sanitizers:
+        # Masked / redacted / hashed before logging.
+        - { pattern: 'mask($X)' }
+        - { pattern: 'redact($X)' }
+        - { pattern: 'bcrypt.hash(...)' }
+        - { pattern: 'bcrypt.hashSync(...)' }
+        - { pattern: 'crypto.createHash(...)' }
+  - id: js.plaintext-storage
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-312
+    owasp: "A02:2021"
+    message: A credential or secret is stored in plaintext client-side storage
+    fix: Do not persist secrets client-side; use platform secure storage (Keystore / EncryptedSharedPreferences) or httpOnly cookies.
+    pattern: "$STORE.setItem($K, $V)"
+    constraints:
+      # Depth parity (phase 4): React Native AsyncStorage (unencrypted on-device store).
+      - { metavar: STORE, matches: "^((window\\.)?(localStorage|sessionStorage)|AsyncStorage)$" }
+      - { metavar: K, matches: "[\"'](?:[A-Za-z_]*)([Pp]ass(word|wd)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey|[Cc]redit_?[Cc]ard|[Ss]sn|[Cc]vv)[\"']" }
+  - id: js.stacktrace-exposure
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: An exception's stack trace / error detail is sent back to the client
+    fix: Log the detail server-side and return a generic error message.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$ERR.stack" }
+      sinks:
+        - { pattern: "res.send($DATA)" }
+        - { pattern: "res.json($DATA)" }
+        - { pattern: "res.write($DATA)" }
+        - { pattern: "res.end($DATA)" }
+        - { pattern: "$R.status($C).send($DATA)" }
+        - { pattern: "$R.status($C).json($DATA)" }
+        # Depth parity (phase 2): Koa response body.
+        - { pattern: "ctx.body = $DATA" }
+        - { pattern: "ctx.response.body = $DATA" }
+  - id: js.weak-cipher
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher / mode (DES, 3DES, RC2, RC4, Blowfish, ECB), or the deprecated password-derived createCipher"
+    fix: "Use crypto.createCipheriv('aes-256-gcm', key, randomIv)."
+    pattern-either:
+      - { pattern: "$C.createCipheriv($A, ...)" }
+      - { pattern: "$C.createDecipheriv($A, ...)" }
+      # node-forge's createCipher takes an algorithm name (handled below), not a password.
+      - { pattern: "$C.createCipher(...)", pattern-not: "forge.cipher.createCipher(...)" }
+      # Depth parity (phase 4): crypto-js DES / TripleDES / RC4 and ECB mode.
+      - { pattern: "CryptoJS.$CJALG.$CJOP(...)" }
+      - { pattern: "({ ..., mode: CryptoJS.mode.ECB, ... })" }
+      # Depth parity (phase 4): node-forge cipher by name.
+      - { pattern: "forge.cipher.$FGOP($FGALG, ...)" }
+    constraints:
+      - { metavar: A, matches: '^["''`]([Dd][Ee][Ss]|[Rr][Cc][24]|bf|[Bb]lowfish|cast|[^"''`]*-ecb["''`])' }
+      - { metavar: CJALG, matches: '^(DES|TripleDES|RC4|RC4Drop)$' }
+      - { metavar: CJOP, matches: '^(encrypt|decrypt)$' }
+      - { metavar: FGOP, matches: '^(createCipher|createDecipher)$' }
+      - { metavar: FGALG, matches: '^["''`](3?[Dd][Ee][Ss]|[Rr][Cc]2|[^"''`]*-[Ee][Cc][Bb]["''`])' }
+  - id: js.static-iv
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector is a constant (literal or zero-filled buffer)"
+    fix: "Generate a fresh IV per message with crypto.randomBytes and send it alongside the ciphertext."
+    pattern-either:
+      - { pattern: "$C.createCipheriv($A, $K, $IV, ...)" }
+      # Depth parity (phase 4): crypto-js cfg { iv: CryptoJS.enc.<Enc>.parse(<literal>) }.
+      - { pattern: "({ ..., iv: CryptoJS.enc.$CJENC.parse($CJIV), ... })" }
+    constraints:
+      - { metavar: IV, matches: '^(["''`]|Buffer\.alloc\(|Buffer\.from\(["''`\[]|new Buffer\()' }
+      - { metavar: CJIV, matches: '^(["''][^"'']*["'']|`[^`$]*`)$' }
+  - id: js.hardcoded-crypto-key
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key or signing secret is hard-coded in source"
+    fix: "Load keys and secrets from a secret manager or the environment; never embed them in code."
+    pattern-either:
+      - { pattern: "$C.createCipheriv($A, $KEY, ...)" }
+      - { pattern: "$C.createDecipheriv($A, $KEY, ...)" }
+      - { pattern: "$C.createHmac($A, $KEY)" }
+      - { pattern: "jwt.sign($P, $KEY, ...)" }
+      - { pattern: "jwt.verify($P, $KEY, ...)" }
+      # Depth parity (phase 4): crypto-js passphrase / HMAC key literal (non-empty,
+      # no template interpolation, not a documentation placeholder such as
+      # "YOUR_SECRET_KEY", "<your-secret>", "changeme" or "xxxxxx").
+      - { pattern: "CryptoJS.$CJCIPHER.$CJOP($CJMSG, $CJKEY, ...)" }
+      - { pattern: "CryptoJS.$CJHMAC($CJMSG, $CJKEY)" }
+    constraints:
+      - { metavar: KEY, matches: '^(["''`]|Buffer\.from\(["''`])' }
+      - { metavar: CJCIPHER, matches: '^(AES|DES|TripleDES|RC4|RC4Drop|Rabbit|RabbitLegacy)$' }
+      - { metavar: CJOP, matches: '^(encrypt|decrypt)$' }
+      - { metavar: CJHMAC, matches: '^Hmac(MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA3|RIPEMD160)$' }
+      - { metavar: CJKEY, matches: '^(["''](?![<{]|[Yy]our|YOUR|[Cc]hange_?[Mm]e|CHANGEME|x{4,}|X{4,})[^"'']+["'']|`(?![<{]|[Yy]our|YOUR|[Cc]hange_?[Mm]e|CHANGEME|x{4,}|X{4,})[^`$]+`)$' }
+  - id: js.insecure-random
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator produces a security-sensitive value (token, secret, key, session, OTP)"
+    fix: "Use crypto.randomBytes / crypto.randomUUID / crypto.getRandomValues for security-sensitive values."
+    pattern: "Math.random()"
+    in-function: '([Tt]oken|TOKEN|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|([Oo]tp|OTP)([A-Z_0-9]|$)|[Ss]ession_?([Ii]d|ID|[Tt]oken|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Tt]oken|[Cc]ode|[Pp]ass|[Ll]ink|[Kk]ey)|[Cc]aptcha|[Vv]erif(y|ication)_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)'
+  - id: js.cert-validation-disabled
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or hostname validation is disabled: any man-in-the-middle is accepted"
+    fix: "Keep validation on; to trust a private CA, add it to the trust store / CA bundle instead."
+    pattern-either:
+      - { pattern: "({ ..., rejectUnauthorized: false, ... })" }
+      - { pattern: "({ ..., strictSSL: false, ... })" }
+      - { pattern: "process.env.NODE_TLS_REJECT_UNAUTHORIZED = $V" }
+    constraints:
+      - { metavar: V, matches: '^["''`]?0' }
+  - id: js.weak-tls-version
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Obsolete SSL/TLS protocol version (SSLv2/v3, TLS 1.0/1.1) is enabled"
+    fix: "Require TLS 1.2 or newer."
+    pattern-either:
+      - { pattern: "({ ..., secureProtocol: $SP, ... })" }
+      - { pattern: "({ ..., minVersion: $MV, ... })" }
+    constraints:
+      - { metavar: SP, matches: '^["''`](SSLv[23]|TLSv1|TLSv1_1)_(client_|server_)?method["''`]$' }
+      - { metavar: MV, matches: '^["''`](SSLv3|TLSv1|TLSv1\.1)["''`]$' }
+  - id: js.cleartext-http
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Request to a literal cleartext http:// URL (not loopback): traffic can be read or altered in transit"
+    fix: "Use https:// (and keep certificate validation on)."
+    pattern-either:
+      - { pattern: "fetch($URL, ...)" }
+      - { pattern: "axios($URL, ...)" }
+      - { pattern: "axios.$M($URL, ...)" }
+      - { pattern: "got($URL, ...)" }
+      - { pattern: "needle.get($URL, ...)" }
+      - { pattern: "http.get($URL, ...)" }
+      - { pattern: "http.request($URL, ...)" }
+    constraints:
+      - { metavar: M, matches: '^(get|post|put|patch|delete|head|options)$' }
+      # Not loopback, and not the link-local cloud metadata endpoint (AWS / Azure,
+      # GCP) or the Android emulator's host alias 10.0.2.2: plain http by design.
+      - { metavar: URL, matches: '^[@bB]?["''`]http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"''`]|$))' }
+  - id: js.grpc-insecure
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server without transport security (plaintext)"
+    fix: "Use TLS channel/server credentials (and mTLS between services)."
+    pattern-either:
+      - { pattern: "$G.credentials.createInsecure()" }
+      - { pattern: "$G.ServerCredentials.createInsecure()" }
+      - { pattern: "credentials.createInsecure()" }
+      - { pattern: "ServerCredentials.createInsecure()" }
+  - id: js.insecure-cookie
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is created without HttpOnly or Secure (explicitly off, or left at an insecure default)"
+    fix: "Set Secure and HttpOnly (and SameSite) on session and auth cookies."
+    # Browser-side jQuery cookies ($.cookie) cannot be HttpOnly at all (final review I5).
+    constraints:
+      - { metavar: R, matches: '^(?!\$$|jQuery$)' }
+    pattern-either:
+      - { pattern: "$R.cookie($N, $V, { ..., secure: false, ... })" }
+      - { pattern: "$R.cookie($N, $V, { ..., httpOnly: false, ... })" }
+      - { pattern: "session({ ..., cookie: { ..., secure: false, ... }, ... })" }
+      - { pattern: "session({ ..., cookie: { ..., httpOnly: false, ... }, ... })" }
+      - { pattern: "cookieSession({ ..., secure: false, ... })" }
+      - { pattern: "cookieSession({ ..., httpOnly: false, ... })" }
+      # Plan 12: flag NOT set at all (the framework default is not HttpOnly).
+      - { pattern: '$R.cookie($N, $V)' }
+      - { pattern: '$R.cookie($N, $V, { ... })', pattern-not: '$R.cookie($N, $V, { ..., httpOnly: $H, ... })' }
+      # Depth parity (phase 4): Koa ctx.cookies.set with a flag explicitly off.
+      - { pattern: "ctx.cookies.set($N, $V, { ..., secure: false, ... })" }
+      - { pattern: "ctx.cookies.set($N, $V, { ..., httpOnly: false, ... })" }
+  - id: js.cors-permissive
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin (wildcard or reflected), possibly with credentials"
+    fix: "Allow-list the exact origins that may call the API; never combine a wildcard/reflected origin with credentials."
+    pattern-either:
+      - { pattern: "cors({ ..., origin: $O, ..., credentials: true, ... })" }
+      - { pattern: "cors({ ..., credentials: true, ..., origin: $O, ... })" }
+      - { pattern: "$R.setHeader($HN, $HV)" }
+      - { pattern: "$R.header($HN, $HV)" }
+      - { pattern: "$R.set($HN, $HV)" }
+      # Depth parity (phase 2): socket.io server options (attached or standalone).
+      - { pattern: "new Server($H, { ..., cors: { ..., origin: $O, ..., credentials: true, ... }, ... })" }
+      - { pattern: "new Server($H, { ..., cors: { ..., credentials: true, ..., origin: $O, ... }, ... })" }
+      - { pattern: "new Server({ ..., cors: { ..., origin: $O, ..., credentials: true, ... }, ... })" }
+      - { pattern: "new Server({ ..., cors: { ..., credentials: true, ..., origin: $O, ... }, ... })" }
+    constraints:
+      - { metavar: O, matches: '^(["''`]\*["''`]|true)$' }
+      - { metavar: HN, matches: '^["''`][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin["''`]$' }
+      - { metavar: HV, matches: '^["''`]\*["''`]$' }
+  - id: js.clickjacking-disabled
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-1021
+    owasp: "A05:2021"
+    message: "Clickjacking protection (X-Frame-Options / frame-ancestors) is disabled"
+    fix: "Keep X-Frame-Options DENY/SAMEORIGIN or a CSP frame-ancestors directive."
+    pattern-either:
+      - { pattern: "helmet({ ..., frameguard: false, ... })" }
+      - { pattern: "helmet({ ..., xFrameOptions: false, ... })" }
+  - id: js.csrf-disabled
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "CSRF protection is disabled"
+    fix: "Keep CSRF protection on for state-changing, cookie-authenticated endpoints."
+    pattern: "({ ..., csrf: false, ... })"
+  - id: js.debug-enabled
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug mode / detailed error pages are enabled"
+    fix: "Disable debug mode and detailed error output in production (drive it from environment config)."
+    pattern-either:
+      - { pattern: "$APP.set(\"env\", \"development\")" }
+      - { pattern: "$APP.use(errorhandler(...))" }
+  - id: js.autoescape-disabled
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-116
+    owasp: "A03:2021"
+    message: "Output auto-escaping is disabled or bypassed for non-constant content"
+    fix: "Keep auto-escaping on; sanitize (e.g. DOMPurify / bleach) any HTML that must be rendered raw."
+    # React's raw-HTML escape hatch: the { __html } object only exists for
+    # dangerouslySetInnerHTML. Pattern-only (a tainted flow is js.xss's job).
+    # Depth parity (phase 5): a Handlebars helper returning SafeString is
+    # emitted unescaped; flagged for non-constant content not passed through
+    # Handlebars.escapeExpression.
+    pattern-either:
+      - { pattern: "({ __html: $X })" }
+      - { pattern: "new Handlebars.SafeString($HS)" }
+    constraints:
+      - { metavar: X, is-not-literal: true }
+      - { metavar: HS, is-not-literal: true }
+      - { metavar: HS, matches: '^(?![\s\S]*escapeExpression\()' }
+  - id: js.jwt-unverified
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (unsigned 'none' algorithm, unverified parse, or validation switched off)"
+    fix: "Verify the signature with a pinned algorithm and enforce expiry; never accept 'none'."
+    pattern-either:
+      - { pattern: "jwt.verify($T, $K, { ..., algorithms: [..., \"none\", ...], ... }, ...)" }
+      - { pattern: "jwt.verify($T, $K, { ..., ignoreExpiration: true, ... }, ...)" }
+      - { pattern: "jwt.sign($P, $K, { ..., algorithm: \"none\", ... }, ...)" }
+      # Claims read without the signature ever being checked in that function.
+      - pattern: "jwt.decode($T, ...)"
+        function-not-contains: ["jwt.verify(...)"]
+      # Depth parity (phase 4): jose decodeJwt (claims only) with no jwtVerify in
+      # the function; jwtVerify allowing 'none'. A bare decodeJwt is jose's only
+      # when the file imports it from jose.
+      - pattern: "jose.decodeJwt($T)"
+        function-not-contains: ["jose.jwtVerify(...)", "jwtVerify(...)"]
+      - pattern: "decodeJwt($T)"
+        file-contains: ['import { ..., decodeJwt, ... } from "jose"', 'const { ..., decodeJwt, ... } = require("jose")']
+        function-not-contains: ["jwtVerify(...)", "jose.jwtVerify(...)"]
+      - { pattern: "jose.jwtVerify($T, $K, { ..., algorithms: [..., \"none\", ...], ... }, ...)" }
+      - pattern: "jwtVerify($T, $K, { ..., algorithms: [..., \"none\", ...], ... }, ...)"
+        file-contains: ['import { ..., jwtVerify, ... } from "jose"', 'const { ..., jwtVerify, ... } = require("jose")']
+  - id: js.xxe-enabled
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: "XML parser is configured to resolve external entities / DTDs (XXE)"
+    fix: "Disallow DOCTYPE declarations and external entities (disallow-doctype-decl=true, DtdProcessing.Prohibit, resolve_entities=False)."
+    pattern-either:
+      - { pattern: "$L.parseXml($X, { ..., noent: true, ... })" }
+      - { pattern: "$L.parseXmlString($X, { ..., noent: true, ... })" }
+  - id: js.unsafe-yaml-load
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "YAML is loaded with a loader that can construct arbitrary objects"
+    fix: "Use a safe loader (yaml.safe_load, SafeConstructor, the js-yaml default schema)."
+    # A bare yaml.load() is only unsafe on js-yaml < 4 (version knowledge = SCA);
+    # the explicit full schema is unsafe everywhere it exists.
+    pattern-either:
+      - { pattern: "$Y.load($X, { ..., schema: $S, ... })" }
+      - { pattern: "$Y.loadAll($X, ..., { ..., schema: $S, ... })" }
+    constraints:
+      - { metavar: S, matches: 'DEFAULT_FULL_SCHEMA$' }
+  - id: js.insecure-tempfile
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-377
+    owasp: "A01:2021"
+    message: "Temporary file with a predictable name or shared location (race / symlink attack)"
+    fix: "Create temp files atomically in a private directory (mkstemp, Files.createTempFile, os.CreateTemp, mkdtemp)."
+    pattern-either:
+      - { pattern: "fs.writeFileSync($P, ...)" }
+      - { pattern: "fs.writeFile($P, ...)" }
+      - { pattern: "fs.openSync($P, ...)" }
+      - { pattern: "fs.createWriteStream($P, ...)" }
+      # Depth parity (phase 3): a fixed (literal, uninterpolated) name joined onto
+      # the shared os.tmpdir().
+      - { pattern: "fs.writeFileSync(path.join(os.tmpdir(), $TN), ...)" }
+      - { pattern: "fs.writeFile(path.join(os.tmpdir(), $TN), ...)" }
+      - { pattern: "fs.openSync(path.join(os.tmpdir(), $TN), ...)" }
+      - { pattern: "fs.createWriteStream(path.join(os.tmpdir(), $TN), ...)" }
+      - { pattern: "fs.promises.writeFile(path.join(os.tmpdir(), $TN), ...)" }
+    constraints:
+      - { metavar: P, matches: '^["''`]/tmp/' }
+      - { metavar: TN, matches: '^(["''][^"'']*["'']|`[^`$]*`)$' }
+  - id: js.hardcoded-credential
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from a secret manager or the environment; rotate the exposed value."
+    pattern-either:
+      - { pattern: "const $N = $V" }
+      - { pattern: "let $N = $V" }
+      - { pattern: "var $N = $V" }
+      - { pattern: "const $N: $T = $V" }
+      - { pattern: "$O.$N = $V" }
+      - { pattern: "({ ..., $N: $V, ... })" }
+    constraints:
+      - { metavar: N, matches: '^["''`]?([A-Za-z0-9_$]*[_a-z0-9])?([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Pp]wd|PWD|[Ss]ecret|SECRET|[Ss]ecret_?[Kk]ey|SECRET_?KEY|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Kk]ey|ACCESS_?KEY|[Pp]rivate_?[Kk]ey|PRIVATE_?KEY)["''`]?$|^["''`]?[A-Za-z0-9_$]*[_a-z0-9]([Tt]oken|TOKEN)["''`]?$' }
+      # Not a placeholder (iac.secret-in-config / rb.hardcoded-credential shape:
+      # a ${...} / $VAR / {{...}} / %VAR% / <...> reference, ENC(...), vault:,
+      # changeme, password* / secret*, your_..., example..., xxx / *** runs,
+      # "not supplied / provided / set", true / false / null / none).
+      - { metavar: V, matches: '^[@bBrRuU]?["''`](?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|%\{.*\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|[Nn]ot[_-]?([Ss]upplied|[Pp]rovided|[Ss]et)|NOT[_-]?(SUPPLIED|PROVIDED|SET)|true|false|null|none)["''`]$)(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+  - id: js.plaintext-password-compare
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared in plaintext (stored or compared without a password hash)"
+    fix: "Store a slow salted hash (bcrypt/argon2/scrypt/PBKDF2) and compare with the library's verify function."
+    pattern-either:
+      - { pattern: "$U.$P === $X" }
+      - { pattern: "$U.$P == $X" }
+      - { pattern: "$X === $U.$P" }
+      - { pattern: "$X == $U.$P" }
+      - { pattern: "$U[$P] === $X" }
+      - { pattern: "$X === $U[$P]" }
+    constraints:
+      - { metavar: P, matches: '^["'']?([Pp]ass(word|wd)?|PASSWORD|[Pp]wd)["'']?$' }
+      - { metavar: X, matches: '^(?!["''`]{2}$)(?!(null|NULL|undefined|None|nil|nullptr)$)(?!.*([Hh]ash|[Dd]igest|md5|MD5|sha|SHA|[Bb]crypt|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|cpassword|[Pp]assword2|[Nn]ew[Pp]assword|[Oo]ld[Pp]assword))' }
+      - { metavar: U, matches: '^(?!(req|request|ctx\.request|params|form|\$_(POST|GET|REQUEST|COOKIE)|\$request|\$req)\b)' }
+  - id: js.mass-assignment
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: "Whole request object is bound to a model (mass assignment)"
+    fix: "Bind an explicit allow-list of fields (DTO, fillable/only, fields list)."
+    # Pattern-only: the WHOLE request object bound to a model. A field of it
+    # (req.body.name) is not mass assignment, which a taint rule could not tell.
+    pattern-either:
+      - { pattern: "$M.create($D, ...)" }
+      - { pattern: "$M.update($D, ...)" }
+      - { pattern: "$M.build($D, ...)" }
+      - { pattern: "$M.findByIdAndUpdate($ID, $D, ...)" }
+      - { pattern: "$M.findOneAndUpdate($F, $D, ...)" }
+      - { pattern: "$M.updateOne($F, $D, ...)" }
+      - { pattern: "Object.assign($T, $D)" }
+      - { pattern: "new $M($D)" }
+      # Depth parity (phase 3): Prisma data: req.body; TypeORM repository save / merge.
+      - { pattern: "$M.create({ ..., data: $D, ... })" }
+      - { pattern: "$M.update({ ..., data: $D, ... })" }
+      - { pattern: "$M.upsert({ ..., create: $D, ... })" }
+      - { pattern: "$M.upsert({ ..., update: $D, ... })" }
+      - { pattern: "$REPO.save($D, ...)" }
+      - { pattern: "$REPO.merge($E, $D, ...)" }
+    constraints:
+      - { metavar: D, matches: '^(req|request|ctx\.request)\.(body|query)$' }
+      - { metavar: REPO, matches: '([Rr]epository|[Rr]epo)$|\.getRepository\([^()]*\)$|^getRepository\([^()]*\)$' }
+      # hmac.update(req.body) / new URLSearchParams(req.query) hash or encode the body, they bind nothing.
+      - { metavar: M, matches: '^(?!.*([Hh]mac|HMAC|[Hh]ash|[Cc]ipher|[Ss]ign|[Vv]erif|[Dd]igest|md5|sha))(?!(URLSearchParams|URL|Buffer|Map|Set|Date|Error|Array|Object|String|Number|Boolean|FormData|Headers|Request|Response)$)' }
+  - id: js.role-from-request
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (role / admin / permissions) is set from request data"
+    fix: "Derive roles and privileges server-side from the authenticated principal and policy, never from the request."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$O.$F = $DATA" }
+        - { pattern: "({ ..., role: $DATA, ... })" }
+        - { pattern: "({ ..., roles: $DATA, ... })" }
+        - { pattern: "({ ..., isAdmin: $DATA, ... })" }
+    constraints:
+      - { metavar: F, matches: '^([Ii]s_?[Aa]dmin|IS_ADMIN|[Aa]dmin|[Rr]oles?|[Pp]ermissions?|[Ii]s_?[Ss]taff|[Ii]s_?[Ss]uperuser|[Aa]uthorities|[Uu]ser_?[Rr]ole|[Aa]ccess_?[Ll]evel|[Pp]rivileges?)$' }
+  - id: js.redos
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS)"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier / RE2), and bound input length."
+    pattern-either:
+      - { pattern: "/$RX/" }
+      - { pattern: "/$RX/g" }
+      - { pattern: "/$RX/i" }
+      - { pattern: "/$RX/gi" }
+      - { pattern: "/$RX/m" }
+      - { pattern: "/$RX/u" }
+      - { pattern: "new RegExp($RE, ...)" }
+      - { pattern: "RegExp($RE, ...)" }
+    constraints:
+      - { metavar: RE, matches: '^[@rRbBuU]*(["''`])(?:\\.|(?!\1).)*\1$' }
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      - { metavar: RX, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks: the author already guarded it.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RX, matches: '^(?!.*[*+?}]\+)' }
+  - id: js.route-missing-authz
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-862
+    owasp: "A01:2021"
+    message: "State-changing route has no authentication / authorization guard (heuristic: guard names on the route)"
+    fix: "Require an authenticated, authorized principal on the route (middleware, @PreAuthorize, [Authorize], login_required), or install it globally."
+    group:
+      by: project
+      title: "No global authorization guard: state-changing routes have none of their own"
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|log-in|signin|sign-in|signup|sign-up|register|forgot|reset|password|health|public|webhook|callback|oauth|static|assets|favicon|ping|status|metrics|csrf|captcha|verify|confirm|activate|subscribe|contact|feedback|search|^/?$'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict|auth_?guard|roles?_?guard|^roles$|(prehandler|onrequest|prevalidation)\s*:[^}]*(auth|jwt|verify|token|guard)'
+    unless-project-contains:
+      - '$APP.use(passport.authenticate(...))'
+      - '$APP.use($G)'
+      - '$APP.use($PFX, $G)'
+      - '$APP.use($PFX, $G, ...)'
+      # Depth parity (phase 5): a global Fastify auth hook (fastify.addHook('onRequest',
+      # fastify.authenticate) or an inline hook calling request.jwtVerify()); a global
+      # NestJS guard (app.useGlobalGuards(new JwtAuthGuard()) / an APP_GUARD provider).
+      # Limit (final review M1): an addHook inside a Fastify plugin (encapsulated scope) is
+      # treated as global too — the same project-wide veto as $APP.use(mw).
+      - '$APP.addHook("onRequest", $FH)'
+      - '$APP.addHook("preHandler", $FH)'
+      - '$APP.addHook("preValidation", $FH)'
+      - '$APP.useGlobalGuards(..., new $NG(...), ...)'
+      - '({ ..., provide: APP_GUARD, useClass: $NG, ... })'
+    constraints:
+      - { metavar: FH, matches: '[Jj]wt[Vv]erify|[Aa]uthenticat|[Aa]uthori[sz]|[Vv]erify[A-Za-z]*([Tt]oken|[Jj]wt|[Ss]ession)|(^|[._])auth\b' }
+      - { metavar: NG, matches: '^[A-Za-z_$]*([Aa]uth|[Jj]wt|[Rr]oles?|[Pp]ermissions?|[Aa]ccess|[Pp]olic(y|ies)|[Ss]ession)[A-Za-z_$]*Guard$' }
+      - { metavar: G, matches: '^([A-Za-z_$.]*([Aa]uthori[sz]|[Ii]s[Aa]uth|[Ee]nsure[Aa]uth|[Rr]equire[Aa]uth|[Rr]equire[Ll]ogin|[Ll]ogged[Ii]n|[Jj]wt[A-Z]|expressJwt|[Aa]uth[Mm]iddleware)[A-Za-z_$.]*(\(.*\))?|auth)$' }
+  - id: js.route-unauthenticated
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-306
+    owasp: "A07:2021"
+    message: "Sensitive-looking route (admin/account/profile...) is reachable without an authentication guard (heuristic)"
+    fix: "Guard the route with the framework's authentication middleware / annotation."
+    group:
+      by: project
+      title: "No global authentication: sensitive routes are reachable anonymously"
+    route:
+      methods: [GET]
+      path-matches: 'admin|account|settings|profile|internal|dashboard|manage|(^|/)users?(/|$)'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict|auth_?guard|roles?_?guard|^roles$|(prehandler|onrequest|prevalidation)\s*:[^}]*(auth|jwt|verify|token|guard)'
+    unless-project-contains:
+      - '$APP.use(passport.authenticate(...))'
+      - '$APP.use($G)'
+      - '$APP.use($PFX, $G)'
+      - '$APP.use($PFX, $G, ...)'
+      # Depth parity (phase 5): a global Fastify auth hook (fastify.addHook('onRequest',
+      # fastify.authenticate) or an inline hook calling request.jwtVerify()); a global
+      # NestJS guard (app.useGlobalGuards(new JwtAuthGuard()) / an APP_GUARD provider).
+      # Limit (final review M1): an addHook inside a Fastify plugin (encapsulated scope) is
+      # treated as global too — the same project-wide veto as $APP.use(mw).
+      - '$APP.addHook("onRequest", $FH)'
+      - '$APP.addHook("preHandler", $FH)'
+      - '$APP.addHook("preValidation", $FH)'
+      - '$APP.useGlobalGuards(..., new $NG(...), ...)'
+      - '({ ..., provide: APP_GUARD, useClass: $NG, ... })'
+    constraints:
+      - { metavar: FH, matches: '[Jj]wt[Vv]erify|[Aa]uthenticat|[Aa]uthori[sz]|[Vv]erify[A-Za-z]*([Tt]oken|[Jj]wt|[Ss]ession)|(^|[._])auth\b' }
+      - { metavar: NG, matches: '^[A-Za-z_$]*([Aa]uth|[Jj]wt|[Rr]oles?|[Pp]ermissions?|[Aa]ccess|[Pp]olic(y|ies)|[Ss]ession)[A-Za-z_$]*Guard$' }
+      - { metavar: G, matches: '^([A-Za-z_$.]*([Aa]uthori[sz]|[Ii]s[Aa]uth|[Ee]nsure[Aa]uth|[Rr]equire[Aa]uth|[Rr]equire[Ll]ogin|[Ll]ogged[Ii]n|[Jj]wt[A-Z]|expressJwt|[Aa]uth[Mm]iddleware)[A-Za-z_$.]*(\(.*\))?|auth)$' }
+  - id: js.csrf-missing
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "State-changing route in a framework without built-in CSRF protection has no CSRF guard and the project installs none (heuristic)"
+    fix: "Install CSRF protection (csurf/lusca, Flask-WTF CSRFProtect, gorilla/csrf) or use same-site cookies plus a token check."
+    group:
+      by: project
+      title: "No global CSRF protection: state-changing routes validate no token"
+    route:
+      frameworks: [express]
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: '(^|/)(api|rest|graphql|webhooks?)(/|$)|login'
+      requires-guard: 'csrf|xsrf|csurf|lusca|protect'
+    unless-project-contains:
+      - '$APP.use(csrf(...))'
+      - '$APP.use(csurf(...))'
+      - '$APP.use(lusca(...))'
+      - '$APP.use(lusca.csrf(...))'
+      # Depth parity (phase 2): Fastify apps (receiver app / server / router — the
+      # express route spec's receivers) protected by @fastify/csrf-protection.
+      - '$APP.register(fastifyCsrf, ...)'
+      - '$APP.register(fastifyCsrfProtection, ...)'
+      - '$APP.register(require("@fastify/csrf-protection"), ...)'
+      - '$APP.register(import("@fastify/csrf-protection"), ...)'
+      - '$APP.register(require("fastify-csrf"), ...)'
+  - id: js.rate-limit-missing
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-307
+    owasp: "A07:2021"
+    message: "Authentication route (login / reset / OTP) has no rate limit (heuristic: guard names and global limiters)"
+    fix: "Rate-limit and lock out repeated attempts on authentication routes."
+    group:
+      by: project
+      title: "No global rate limiter: authentication routes are unthrottled"
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|reset|forgot|otp|2fa|mfa|two-factor|verify-?account|recover'
+      requires-guard: 'rate|limit|throttle|slow_?down|brute'
+    unless-project-contains:
+      - '$APP.use(rateLimit(...))'
+      - '$APP.use($PFX, rateLimit(...))'
+      - '$APP.use(slowDown(...))'
+      - '$APP.use($PFX, slowDown(...))'
+      # Depth parity (phase 5): a NestJS global ThrottlerGuard (per-route @Throttle /
+      # @UseGuards(ThrottlerGuard) match requires-guard by name).
+      - '({ ..., provide: APP_GUARD, useClass: ThrottlerGuard, ... })'
+      - '$APP.useGlobalGuards(..., new ThrottlerGuard(...), ...)'
+  - id: js.session-fixation
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-384
+    owasp: "A07:2021"
+    message: "Login handler writes the session without regenerating its id (session fixation)"
+    fix: "Regenerate the session id at login (req.session.regenerate, session.cycle_key / clear, changeSessionId, session_regenerate_id)."
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|authenticate'
+      handler-contains:
+        - 'req.session.$X = $V'
+        - '$R.session.$X = $V'
+      handler-not-contains:
+        - '$R.session.regenerate(...)'
+        - 'req.session.regenerate(...)'
+  - id: js.idor-candidate
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-639
+    owasp: "A01:2021"
+    message: "Route loads a record by a client-supplied id with no ownership / tenant check in the handler (IDOR candidate, heuristic)"
+    fix: "Scope the lookup to the current principal (owner / tenant filter) or authorize access to the loaded object."
+    group:
+      by: file
+      title: "Records loaded by client-supplied id without an ownership check"
+    route:
+      handler-contains:
+        - '$M.findById(req.params.$X, ...)'
+        - '$M.findByPk(req.params.$X, ...)'
+        - '$M.findOne({ ..., _id: req.params.$X, ... })'
+        - '$M.findOne({ ..., where: { ..., id: req.params.$X, ... }, ... })'
+        # Plan 12: write-by-id (delete / update a record chosen by the client).
+        - '$M.findByIdAndDelete(req.params.$X, ...)'
+        - '$M.findByIdAndUpdate(req.params.$X, ...)'
+        - '$M.deleteOne({ ..., _id: req.params.$X, ... })'
+        - '$M.destroy({ ..., where: { ..., id: req.params.$X, ... }, ... })'
+        - '$R.deleteById(req.params.$X)'
+        # Depth parity (phase 5): Prisma findUnique / findUniqueOrThrow and
+        # TypeORM findOneBy / findOneByOrFail by a route id (also Number(...)).
+        - '$M.findUnique({ ..., where: { ..., id: req.params.$X, ... }, ... })'
+        - '$M.findUnique({ ..., where: { ..., id: Number(req.params.$X), ... }, ... })'
+        - '$M.findUniqueOrThrow({ ..., where: { ..., id: req.params.$X, ... }, ... })'
+        - '$M.findUniqueOrThrow({ ..., where: { ..., id: Number(req.params.$X), ... }, ... })'
+        - '$R.findOneBy({ ..., id: req.params.$X, ... })'
+        - '$R.findOneBy({ ..., id: Number(req.params.$X), ... })'
+        - '$R.findOneByOrFail({ ..., id: req.params.$X, ... })'
+        - '$R.findOneByOrFail({ ..., id: Number(req.params.$X), ... })'
+      handler-not-contains:
+        - 'req.user'
+        - 'req.session.$U'
+        - '$X.userId'
+        - '$X.owner'
+        - '$X.ownerId'
+  - id: js.user-enumeration
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-204
+    owasp: "A07:2021"
+    message: "Login / reset handler returns a message that reveals whether the account exists (user enumeration, heuristic)"
+    fix: "Return one generic message (\"invalid credentials\") for unknown users and wrong passwords alike."
+    route:
+      path-matches: 'login|log-in|sign-?in(?!g)|forgot|reset|recover'
+      handler-contains:
+        - '"$MSG"'
+    constraints:
+      - { metavar: MSG, matches: '([Uu]ser|[Aa]ccount|[Ee]-?mail|[Uu]sername|[Ll]ogin)[^"''`]{0,24}([Nn]ot [Ff]ound|[Dd]oes(n''t| not) [Ee]xist|[Nn]ot [Rr]egistered|[Nn]ot [Ee]xist)|[Nn]o [Ss]uch ([Uu]ser|[Aa]ccount)|[Uu]nknown ([Uu]ser|[Ee]-?mail|[Aa]ccount|[Uu]sername)|[Ii]nvalid [Uu]sername(?! or)|[Nn]o [Aa]ccount' }
+  - id: js.toctou-file
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-367
+    owasp: "A04:2021"
+    message: "File is checked, then used by path in the same function (check-then-use race, TOCTOU)"
+    fix: "Open once and act on the handle (exclusive create flags: O_EXCL / 'x' / CreateNew), instead of checking the path first."
+    pattern-either:
+      - { pattern: 'fs.writeFileSync($P, ...)' }
+      - { pattern: 'fs.readFileSync($P, ...)' }
+      - { pattern: 'fs.openSync($P, ...)' }
+      - { pattern: 'fs.unlinkSync($P)' }
+      - { pattern: 'fs.writeFile($P, ...)' }
+      - { pattern: 'fs.readFile($P, ...)' }
+      - { pattern: 'fs.createWriteStream($P, ...)' }
+      # Depth parity (phase 3): fs.promises check-then-use.
+      - { pattern: 'fs.promises.readFile($P, ...)' }
+      - { pattern: 'fs.promises.writeFile($P, ...)' }
+      - { pattern: 'fs.promises.unlink($P)' }
+    function-contains:
+      - 'fs.existsSync($P)'
+      - 'fs.statSync($P)'
+      - 'fs.accessSync($P, ...)'
+      - 'fs.promises.access($P, ...)'
+      - 'fs.promises.stat($P)'
+  - id: js.unkeyed-header-reflection
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-444
+    owasp: "A05:2021"
+    message: "An unkeyed forwarding header (X-Forwarded-Host, X-Original-URL...) is reflected into the response (cache poisoning / link poisoning)"
+    fix: "Build absolute URLs from configuration, not request headers; strip or allow-list forwarding headers at the proxy."
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: 'req.headers["x-forwarded-host"]' }
+        - { pattern: 'req.headers["x-forwarded-proto"]' }
+        - { pattern: 'req.headers["x-forwarded-prefix"]' }
+        - { pattern: 'req.headers["x-original-url"]' }
+        - { pattern: 'req.headers["x-rewrite-url"]' }
+        - { pattern: 'req.headers["x-host"]' }
+        - { pattern: 'req.headers["x-forwarded-server"]' }
+        - { pattern: 'req.get("X-Forwarded-Host")' }
+        - { pattern: 'req.header("X-Forwarded-Host")' }
+        - { pattern: 'req.get("x-forwarded-host")' }
+        - { pattern: 'req.header("x-forwarded-host")' }
+        - { pattern: 'req.get("X-Forwarded-Proto")' }
+        - { pattern: 'req.header("X-Forwarded-Proto")' }
+        - { pattern: 'req.get("x-forwarded-proto")' }
+        - { pattern: 'req.header("x-forwarded-proto")' }
+        - { pattern: 'req.get("X-Forwarded-Prefix")' }
+        - { pattern: 'req.header("X-Forwarded-Prefix")' }
+        - { pattern: 'req.get("x-forwarded-prefix")' }
+        - { pattern: 'req.header("x-forwarded-prefix")' }
+        - { pattern: 'req.get("X-Original-URL")' }
+        - { pattern: 'req.header("X-Original-URL")' }
+        - { pattern: 'req.get("x-original-url")' }
+        - { pattern: 'req.header("x-original-url")' }
+        - { pattern: 'req.get("X-Rewrite-URL")' }
+        - { pattern: 'req.header("X-Rewrite-URL")' }
+        - { pattern: 'req.get("x-rewrite-url")' }
+        - { pattern: 'req.header("x-rewrite-url")' }
+        - { pattern: 'req.get("X-Host")' }
+        - { pattern: 'req.header("X-Host")' }
+        - { pattern: 'req.get("x-host")' }
+        - { pattern: 'req.header("x-host")' }
+        - { pattern: 'req.get("X-Forwarded-Server")' }
+        - { pattern: 'req.header("X-Forwarded-Server")' }
+        - { pattern: 'req.get("x-forwarded-server")' }
+        - { pattern: 'req.header("x-forwarded-server")' }
+      sinks:
+        - { pattern: 'res.send($DATA)' }
+        - { pattern: 'res.write($DATA)' }
+        - { pattern: 'res.json($DATA)' }
+        - { pattern: 'res.redirect($DATA)' }
+        - { pattern: 'res.redirect($C, $DATA)' }
+        - { pattern: 'res.location($DATA)' }
+        - { pattern: 'res.setHeader($N, $DATA)' }
+        - { pattern: 'res.set($N, $DATA)' }
+        - { pattern: 'res.render($V, $DATA)' }
+  - id: js.websocket-origin
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-1385
+    owasp: "A01:2021"
+    message: "WebSocket server accepts connections from any origin (cross-site WebSocket hijacking)"
+    fix: "Verify the Origin header (verifyClient / AllowedHostsOriginValidator) against an allow-list."
+    pattern-either:
+      - pattern: "new $WS.Server({ ... })"
+        pattern-not: "new $WS.Server({ ..., verifyClient: $V, ... })"
+      - pattern: "new WebSocketServer({ ... })"
+        pattern-not: "new WebSocketServer({ ..., verifyClient: $V, ... })"
+      # Depth parity (phase 2): socket.io accepting any origin (cors origin '*' /
+      # true) with no allowRequest hook to check it.
+      - pattern: "new Server($H, { ..., cors: { ..., origin: $IOO, ... }, ... })"
+        pattern-not: "new Server($H, { ..., allowRequest: $V, ... })"
+      - pattern: "new Server({ ..., cors: { ..., origin: $IOO, ... }, ... })"
+        pattern-not: "new Server({ ..., allowRequest: $V, ... })"
+    constraints:
+      - { metavar: WS, matches: '^(WebSocket|ws|WS|Ws)$' }
+      - { metavar: IOO, matches: '^(["''`]\*["''`]|true)$' }
+  - id: js.zip-slip
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Resolve the target path, canonicalise it and verify it stays under the extraction directory before writing; reject entries that escape it."
+    # Sources ignore constraints, so the entry receivers are spelled as the libraries' docs name them.
+    inherit-sources: false
+    function-not-contains:
+      - '$X.startsWith($Y)'
+      - '$X.startsWith($Y, ...)'
+      - '$X.includes("..")'
+      - '$X.indexOf("..")'
+    taint:
+      sources:
+        - { pattern: 'entry.path' }
+        - { pattern: 'entry.fileName' }
+        - { pattern: 'entry.entryName' }
+        - { pattern: 'header.name' }
+        - { pattern: 'zipEntry.entryName' }
+      sinks:
+        - { pattern: 'path.join($D, $DATA, ...)' }
+        - { pattern: 'path.resolve($D, $DATA, ...)' }
+        - { pattern: 'fs.writeFileSync($DATA, ...)' }
+        - { pattern: 'fs.writeFile($DATA, ...)' }
+        - { pattern: 'fs.createWriteStream($DATA, ...)' }
+        - { pattern: 'fs.mkdirSync($DATA, ...)' }
+  - id: js.sql-injection-stored
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: "A value read back from the database is concatenated into SQL (second-order SQL injection; heuristic: every stored value is treated as untrusted)"
+    fix: "Bind stored values as query parameters too; validate identifiers (table / column names) against a strict allow-list before building SQL."
+    inherit-sources: false
+    function-not-contains:
+      - '$RE.test($X)'
+      - 'validator.isAlphanumeric(...)'
+    taint:
+      sources:
+        - { pattern: '$M.findOne(...)' }
+        - { pattern: '$M.findById(...)' }
+        - { pattern: '$M.findByPk(...)' }
+        - { pattern: '$M.findAll(...)' }
+        - { pattern: '$C.query(...)' }
+        # Depth parity (phase 1): Prisma model reads; TypeORM repository reads
+        # (find only with no argument or an options object: an array's
+        # find(callback) is not a database read).
+        - { pattern: '$M.findUnique(...)' }
+        - { pattern: '$M.findUniqueOrThrow(...)' }
+        - { pattern: '$M.findFirst(...)' }
+        - { pattern: '$M.findFirstOrThrow(...)' }
+        - { pattern: '$M.findMany(...)' }
+        - { pattern: '$M.findOneBy(...)' }
+        - { pattern: '$M.findOneOrFail(...)' }
+        - { pattern: '$M.findOneByOrFail(...)' }
+        - { pattern: '$M.find()' }
+        - { pattern: '$M.find({ ... })' }
+        - { pattern: '$M.findBy({ ... })' }
+      sinks:
+        - { pattern: "$DB.query($DATA)" }
+        - { pattern: "$DB.query($DATA, ...)" }
+        - { pattern: "$DB.raw($DATA, ...)" }
+        - { pattern: "$P.$queryRawUnsafe($DATA, ...)" }
+        - { pattern: "$P.$executeRawUnsafe($DATA, ...)" }
+  - id: js.connection-string-injection
+    severity: high
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-99
+    owasp: "A03:2021"
+    message: "User-controlled data selects the database connection string or host (connection-string injection)"
+    fix: "Take connection strings from configuration or the environment; never build them from request data (allow-list any user-selectable target)."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: 'mysql.createConnection($DATA)' }
+        - { pattern: 'new Pool({ ..., connectionString: $DATA, ... })' }
+        - { pattern: 'new Client($DATA)' }
+        - { pattern: 'mongoose.connect($DATA, ...)' }
+        - { pattern: 'new Sequelize($DATA, ...)' }
+        - { pattern: 'MongoClient.connect($DATA, ...)' }
+        # Depth parity (phase 1): mysql / mysql2 pools, knex connection settings.
+        - { pattern: 'mysql.createPool($DATA)' }
+        - { pattern: 'mysql2.createPool($DATA)' }
+        - { pattern: 'mysql2.createConnection($DATA)' }
+        - { pattern: 'knex({ ..., connection: $DATA, ... })' }
+        - { pattern: 'Knex({ ..., connection: $DATA, ... })' }
+  - id: js.entity-exposure
+    severity: low
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-213
+    owasp: "A01:2021"
+    message: "Handler returns a persistence object directly instead of a response DTO (excessive data exposure, heuristic)"
+    fix: "Map the entity to a response DTO that carries only the fields the client needs."
+    pattern-either:
+      - { pattern: 'res.json(await $M.find(...))' }
+      - { pattern: 'res.json(await $M.findOne(...))' }
+      - { pattern: 'res.json(await $M.findById($ID))' }
+      - { pattern: 'res.json(await $M.findAll(...))' }
+      - { pattern: 'res.json(await $M.findByPk($ID))' }
+      - { pattern: 'res.send(await $M.find(...))' }
+      - { pattern: 'res.send(await $M.findAll(...))' }
+      # Depth parity (phase 3): Prisma model queries without a select projection.
+      - { pattern: 'res.json(await prisma.$PM.$PQ(...))', pattern-not: 'res.json(await prisma.$PM.$PQ({ ..., select: $SEL, ... }))' }
+      - { pattern: 'res.send(await prisma.$PM.$PQ(...))', pattern-not: 'res.send(await prisma.$PM.$PQ({ ..., select: $SEL, ... }))' }
+    constraints:
+      - { metavar: PQ, matches: '^(findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow)$' }
+  - id: js.sensitive-field-serialized
+    severity: medium
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-200
+    owasp: "A01:2021"
+    message: "A model field holding a secret (password, token, API key, SSN, PIN) is serialized to clients: it carries no serializer-exclusion marker (heuristic)"
+    fix: "Exclude the field from serialization (@JsonIgnore, [JsonIgnore], json:\"-\", $hidden, select: false) or keep it off response models."
+    pattern-either:
+      - { pattern: 'new Schema({ ..., $F: $V, ... })', pattern-not: 'new Schema({ ..., $F: { ..., select: false, ... }, ... })' }
+      - { pattern: 'new mongoose.Schema({ ..., $F: $V, ... })', pattern-not: 'new mongoose.Schema({ ..., $F: { ..., select: false, ... }, ... })' }
+      # Depth parity (phase 3): Sequelize define / Model.init without a
+      # defaultScope (the usual place the password is excluded). Fix pass:
+      # define only on a Sequelize-named instance (SQ); Model.init only with
+      # the `sequelize` option every Sequelize model passes (an SDK's
+      # init({ apiKey }, opts) is not a model).
+      - { pattern: '$SQ.define($N, { ..., $F: $V, ... })' }
+      - { pattern: '$SQ.define($N, { ..., $F: $V, ... }, $OPT)', pattern-not: '$SQ.define($N, { ..., $F: $V, ... }, { ..., defaultScope: $DS, ... })' }
+      - { pattern: '$SM.init({ ..., $F: $V, ... }, { ..., sequelize, ... })', pattern-not: '$SM.init({ ..., $F: $V, ... }, { ..., defaultScope: $DS, ... })' }
+      - { pattern: '$SM.init({ ..., $F: $V, ... }, { ..., sequelize: $SEQ, ... })', pattern-not: '$SM.init({ ..., $F: $V, ... }, { ..., defaultScope: $DS, ... })' }
+      # Depth parity (phase 3): a TypeORM @Column secret field without select: false.
+      # Limit (fix pass note): pattern-not does not see the match's $F, so one secret
+      # column with select: false in the entity silences its other secret columns.
+      - { pattern: '@Entity(...) class $C { ...; @Column() $F: $T; ...; }' }
+      - { pattern: '@Entity(...) export class $C { ...; @Column() $F: $T; ...; }' }
+      - { pattern: '@Entity(...) class $C { ...; @Column($CO) $F: $T; ...; }', pattern-not: '@Entity(...) class $C { ...; @Column({ ..., select: false, ... }) $F: $T; ...; }' }
+      - { pattern: '@Entity(...) export class $C { ...; @Column($CO) $F: $T; ...; }', pattern-not: '@Entity(...) export class $C { ...; @Column({ ..., select: false, ... }) $F: $T; ...; }' }
+    constraints:
+      - { metavar: F, matches: '^(?:[Pp]assword(?:_?[Hh]ash|_?[Ss]alt)?|(?:hashed_|Hashed)[Pp]assword|[Ss]ecret|[Aa]pi_?[Kk]ey|[Ss]sn|SSN|[Pp]in|PIN)$' }
+      - { metavar: SQ, matches: '^(?:(?:this|\w+)\.)?(?:[Ss]equelize|db)$' }
+  - id: js.el-injection
+    severity: critical
+    languages: [typescript, tsx, javascript]
+    cwe: CWE-917
+    owasp: "A03:2021"
+    message: User-controlled data is evaluated as an expression (expr-eval / mathjs expression injection)
+    fix: Keep expressions constant; pass user data only as evaluation variables.
+    constraints:
+      - { metavar: P, matches: "([Pp]arser|^math(js)?$|[Ee]xpr)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$P.evaluate($DATA, ...)" }
+        - { pattern: "$P.parse($DATA).evaluate(...)" }
+        # Depth parity (phase 1): jexl.
+        - { pattern: "jexl.eval($DATA, ...)" }
+        - { pattern: "jexl.evalSync($DATA, ...)" }
+        - { pattern: "jexl.compile($DATA, ...)" }

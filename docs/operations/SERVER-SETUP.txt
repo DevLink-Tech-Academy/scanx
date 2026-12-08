@@ -1,0 +1,816 @@
+SCANX SCAN SERVER - STEP-BY-STEP SETUP (LINUX FIRST)
+====================================================
+
+Who this is for: an operator who has never seen scanx and has to stand up the
+central scan server. Follow the sections in order. Every command is meant to be
+copied; replace the <angle-bracket> placeholders. Windows Server is Appendix A,
+Docker is Appendix B.
+
+Run the two-repository pilot first (one GitHub repo, one Azure DevOps repo) with
+docs/operations/pilot-checklist.md, then widen to the whole organisation. The
+background for every step is in docs/operations/org-scanning-runbook.md.
+
+
+0. WHAT YOU GET
+---------------
+
+  - One Linux VM ("the scan server") runs PostgreSQL and the scanx worker service.
+  - The worker takes scan requests from a queue in PostgreSQL, clones the
+    repository read-only, scans it, records the result, and emails the committer
+    a PDF + JSON report (only when there are NEW findings, by default).
+  - Requests come from: GitHub / Azure DevOps push webhooks (through a TLS
+    reverse proxy), people running "scanx queue submit", and optionally a dashboard.
+  - Pull requests are gated by CI jobs on self-hosted runners on a SEPARATE
+    machine, labelled "scanx"; they write to the same database with their own,
+    weaker database role.
+  - Secrets live in one env file readable only by the service account; scanx.yaml
+    holds settings only. "sudo scanx setup" writes both for you.
+
+
+1. PREREQUISITES ON A FRESH UBUNTU 22.04 / 24.04 (OR RHEL 9) VM
+---------------------------------------------------------------
+
+1.1 Update the system and install git and curl.
+
+      sudo apt-get update && sudo apt-get upgrade -y
+      sudo apt-get install -y git curl ca-certificates
+
+    RHEL 9:
+
+      sudo dnf -y update && sudo dnf -y install git curl
+
+1.2 Node.js LTS (22.x) from NodeSource.
+
+      curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+      sudo apt-get install -y nodejs
+      node -v          # v22.x (scanx needs 20 or newer)
+
+    RHEL 9:
+
+      curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -
+      sudo dnf -y install nodejs
+
+1.3 PostgreSQL 16.
+
+    Ubuntu 24.04 ships 16:
+
+      sudo apt-get install -y postgresql
+
+    Ubuntu 22.04 ships 14 (also fine, scanx needs 14+); for 16 use the
+    PostgreSQL project's apt repository:
+
+      sudo apt-get install -y postgresql-common
+      sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+      sudo apt-get install -y postgresql-16
+
+    RHEL 9:
+
+      sudo dnf -y module enable postgresql:16
+      sudo dnf -y install postgresql-server
+      sudo postgresql-setup --initdb
+      sudo systemctl enable --now postgresql
+
+    On RHEL, local TCP logins use "ident" by default: in
+    /var/lib/pgsql/data/pg_hba.conf change the "host ... 127.0.0.1/32" and
+    "::1/128" lines to "scram-sha-256", then: sudo systemctl reload postgresql
+
+    Check:
+
+      sudo -u postgres psql -c "select version();"
+
+1.4 Firewall.
+
+    Outbound (ask the network team if the VM sits behind a corporate firewall):
+      - TCP 443 to github.com / dev.azure.com (clones, tokens)
+      - TCP 443 to osv-vulnerabilities.storage.googleapis.com (SCA advisories)
+      - TCP 2525 to the SMTP relay (587 is often blocked by cloud providers)
+
+      nc -vz <smtp-relay-host> 2525     # must say "succeeded" / "open"
+
+    Inbound: SSH from the admin network, and 80/443 only if the TLS reverse proxy
+    for webhooks runs on this VM (section 7). The worker's own webhook port
+    (8088) listens on 127.0.0.1 and is never opened in the firewall.
+
+      sudo ufw default deny incoming
+      sudo ufw allow OpenSSH
+      sudo ufw allow 80/tcp       # only with the proxy (certbot + redirect)
+      sudo ufw allow 443/tcp      # only with the proxy
+      sudo ufw enable
+
+1.5 The service account "scanx" (no login shell; its home is the worker directory).
+
+      sudo useradd --system --home-dir /var/lib/scanx --create-home --shell /usr/sbin/nologin scanx
+
+    (RHEL: /sbin/nologin.) The CI runner must NOT run as this account and should
+    not run on this VM at all (section 5.4).
+
+
+2. GET SCANX ONTO THE SERVER
+----------------------------
+
+2.1 Clone and build (as root, into /opt/scanx).
+
+      sudo git clone <scanx-repository-url> /opt/scanx
+      cd /opt/scanx
+      sudo npm ci
+      sudo npm run build          # = tsc -b; the CLI is packages/cli/dist/main.js
+
+2.2 Put "scanx" on the PATH with a small wrapper (works for root, sudo and the
+    service account alike):
+
+      printf '#!/bin/sh\nexec /usr/bin/node /opt/scanx/packages/cli/dist/main.js "$@"\n' | sudo tee /usr/local/bin/scanx
+      sudo chmod 755 /usr/local/bin/scanx
+      scanx --version             # 0.1.0
+      scanx --help
+
+    RHEL / Oracle Linux: sudo's secure_path leaves out /usr/local/bin, so
+    "sudo scanx" says "command not found". Link it into /usr/bin as well:
+
+      sudo ln -s /usr/local/bin/scanx /usr/bin/scanx
+      sudo scanx --version        # 0.1.0
+
+    (Alternative: cd /opt/scanx/packages/cli && sudo npm link.)
+
+2.3 The OSV advisory database for dependency (SCA) scanning. The worker scans
+    as "scanx", so download it as that user (it goes to sca.dbPath, by default
+    ~/.cache/scanx/osv = /var/lib/scanx/.cache/scanx/osv):
+
+      sudo -u scanx -H scanx sca update /var/lib/scanx
+
+    Refresh it weekly, e.g. with a root crontab line (crontab -e):
+
+      0 5 * * 0  /usr/sbin/runuser -u scanx -- /usr/local/bin/scanx sca update /var/lib/scanx
+
+    ("scanx sca update" is the only command that downloads advisories; add
+    --ecosystems npm,PyPI,Maven,NuGet,Go,Packagist to fetch only some.)
+
+
+3. CREATE THE DATABASE
+----------------------
+
+A dedicated owner role owns the "scanx" database. The setup wizard logs in as
+it ONCE to create the schema and the least-privilege roles; it is never stored.
+
+      sudo -u postgres createuser --createrole --pwprompt scanx_owner
+      sudo -u postgres createdb --owner scanx_owner scanx
+
+    Type a strong password for scanx_owner at the prompt and keep it in your
+    password manager (you need it again for upgrades and password rotation).
+
+    Check that a password login over TCP works (the wizard connects that way):
+
+      psql "postgres://scanx_owner@localhost:5432/scanx" -c "select current_user;"
+
+    If the database runs on another host, open 5432 on that host to this VM only
+    and use its host name in the wizard.
+
+
+4. RUN THE SETUP WIZARD
+-----------------------
+
+      sudo scanx setup
+
+Why sudo: it writes /etc/scanx/worker.env (mode 0600, owned by the service
+account), /var/lib/scanx/scanx.yaml and the systemd unit, and starts the service.
+
+How it works: one question at a time, the default in [brackets] (Enter takes it).
+Secrets are typed without echo. Nothing is written - not a file, not a database
+role - until you confirm the summary; Ctrl-C before that stops with nothing
+written (after it, the wizard says exactly what it has already written). Run it
+again any time: it loads the existing scanx.yaml and env file and offers their
+values as defaults; a secret that is already set shows "(set — press Enter to
+keep)". An optional answer (SMTP user, a token) is cleared with "-". Unknown
+keys you added to scanx.yaml are kept. It needs a real terminal (ssh -t).
+
+Walk-through with example answers (you type what follows the colon):
+
+  1/5 Platform
+    Service platform (systemd/windows/docker) [systemd]: <Enter>
+    Worker directory (holds scanx.yaml; the service runs here) [/var/lib/scanx]: <Enter>
+        The service's working directory; scanx.yaml is written here.
+    Work directory for repo mirrors and checkouts (queue.workDir, ...) [.scanx-work]: <Enter>
+        Relative to the worker directory. Needs disk space: a bare mirror of every
+        scanned repository plus one checkout per running job.
+    Service name [scanx-worker]: <Enter>
+    Service account [scanx]: <Enter>
+        Must exist (section 1.5); the wizard stops with the useradd command if not.
+    Secrets file (KEY=VALUE, readable by the service only) [/etc/scanx/worker.env]: <Enter>
+
+  2/5 Database
+    Database host [localhost]: <Enter>
+    Database port [5432]: <Enter>
+    Database name [postgres]: scanx
+    Schema [scanx]: <Enter>
+    Create or update the scanx database roles now (...)? [Y/n]: <Enter>
+    Owner login (a role that may create roles, e.g. postgres) [postgres]: scanx_owner
+    Owner password: <the scanx_owner password; not shown>
+        The login is checked immediately ("owner login ok ..."). Wrong password:
+        you are asked to try again.
+    Generate strong random passwords for the roles (shown once at the end)? [Y/n]: <Enter>
+        After you confirm the summary, the wizard runs "scanx history migrate",
+        creates scanx_worker, scanx_ci, scanx_submit and scanx_triage, applies
+        docs/operations/scanx-roles.sql to them, and sets their passwords (sent
+        to PostgreSQL as SCRAM verifiers, so the plain passwords never reach the
+        server log). The migration runs first; the roles, grants and passwords
+        then go in one transaction (all or nothing).
+        On a re-run it asks "Role scanx_ci exists: set a new password?" - answer
+        n unless you are rotating that password.
+
+    (If you answer n to "Create or update the scanx database roles now", it asks
+    for the worker's existing login and password instead and checks that it
+    connects and sees the schema at the current version.)
+
+  3/5 Repositories
+    GitHub organisations (comma separated, - for none): acme
+        Becomes https://github.com/acme/** in queue.allowedRepos: every repository
+        of the organisation may be scanned. Only allowlisted repositories are
+        ever cloned.
+    Azure DevOps organisations, or organisation/project (...): contoso, fabrikam/Mobile Apps
+        "contoso" allows the whole organisation, "fabrikam/Mobile Apps" only that
+        project.
+    Other allowed repo URL patterns (...): <Enter>
+        For the pilot, answer "-" to the two questions above and list the two
+        pilot repositories here instead, e.g.
+        https://github.com/acme/pilot-app, https://dev.azure.com/contoso/Web/_git/pilot-api
+    GitHub token (fine-grained, Contents: read-only): <paste; not shown>   (section 5.1)
+    Azure DevOps personal access token (Code: Read): <paste; not shown>    (section 6.1)
+    A repository URL to test read access with (Enter to skip): https://github.com/acme/pilot-app
+        Runs "git ls-remote" with exactly the worker's authentication and prints
+        "git  ok  ...: 5 branches" or the (token-masked) git error.
+
+  4/5 Email
+    Send report emails? [Y/n]: <Enter>
+    SMTP host: smtp-relay.example.com
+    SMTP port [2525]: <Enter>          (587 is often blocked; 2525 is the usual alternative)
+    TLS (require = STARTTLS before login) (require/off) [require]: <Enter>
+    SMTP user (Enter for none): scanx@acme.com
+    SMTP password: <not shown>
+    From address: scanx@acme.com
+    Email domains reports may go to (queue.allowedEmailDomains) (...): acme.com
+        Committers outside these domains are not mailed; "--email-to" overrides
+        must be inside them.
+    Mail a scan's report (new-only/always) [new-only]: <Enter>
+        new-only: only when a scan has a finding the previous scan of the branch
+        did not have.
+    Weekly digest of open findings (weekly/off) [weekly]: <Enter>
+        Checked right away (connect + TLS + login, nothing sent): "smtp  ok ...".
+    Send a test email now? [y/N]: y
+    Send it to: you@acme.com
+
+  5/5 Push webhooks
+    Receive push webhooks from GitHub / Azure DevOps? [y/N]: y
+    Listen port [8088]: <Enter>
+    Listen address (the TLS proxy forwards to it) [127.0.0.1]: <Enter>
+        Keep 127.0.0.1 when the proxy runs on this VM (section 7).
+    Public host name of the TLS proxy (e.g. scanx.example.com): scanx.acme.com
+        The wizard generates the GitHub webhook secret and the Azure DevOps
+        basic-auth user and password.
+
+  Summary (secrets are not shown) ... then:
+    Write these settings now? [Y/n]: <Enter>
+
+  After writing, ONE block is printed that you must copy into your password
+  manager now - it is never shown again:
+    - the passwords of scanx_ci (GitHub / Azure DevOps CI secret SCANX_DB_URL),
+      scanx_submit (people who queue scans) and scanx_triage (reviewers; a
+      dashboard's role is granted scanx_triage, section 8), with the URL form
+      postgres://<role>:<password>@<host>:5432/scanx
+    - the webhook payload URLs and the generated webhook secrets (sections 5.2, 6.2)
+  The worker's own password is only in /etc/scanx/worker.env.
+
+  Then:
+    Install and start the scanx-worker service now? [Y/n]: <Enter>
+        Runs "scanx service install --platform systemd --name scanx-worker
+        --workdir /var/lib/scanx --env-file /etc/scanx/worker.env --user scanx":
+        writes /etc/systemd/system/scanx-worker.service (hardened: UMask=0077,
+        ProtectSystem=strict, NoNewPrivileges, ...) and "systemctl enable --now".
+    Run the checks now? [Y/n]: <Enter>
+        Prints a table: config, env file, database, git, smtp, service, webhook.
+
+  Automation: every question has a key; "scanx setup --answers answers.json --yes"
+  answers from a JSON file (nested keys such as {"db": {"host": "..."}}, lists as
+  JSON arrays). Secrets may be left out of the file and given as environment
+  variables instead: SCANX_SETUP_DB_OWNER_PASSWORD, SCANX_SETUP_DB_WORKER_PASSWORD,
+  SCANX_GITHUB_TOKEN, SCANX_AZDO_TOKEN, SCANX_SMTP_PASSWORD. A failed live check
+  stops an answers run unless the answers say "<section>.continue": true
+  (db, repos, smtp).
+
+  Later, the checks alone (exit 1 if any fails):
+
+      sudo scanx setup --check --repo https://github.com/acme/pilot-app
+
+
+5. GITHUB
+---------
+
+5.1 The worker's read token (fine-grained personal access token).
+    Organisation Settings > Personal access tokens: allow fine-grained tokens
+    (and require approval if you want). Then, as an organisation owner or a
+    dedicated bot account: Settings > Developer settings > Personal access tokens
+    > Fine-grained tokens > Generate new token:
+      - Resource owner: the organisation
+      - Repository access: All repositories (or the pilot repositories)
+      - Repository permissions: Contents = Read-only (Metadata = Read-only is added)
+      - Expiration: per your policy; put a reminder to rotate it (section 10.4)
+    Paste it at "GitHub token" in the wizard.
+
+    Several organisations. A fine-grained token covers ONE resource owner, so
+    when queue.allowedRepos spans several GitHub organisations, create one
+    read-only token (as above) per organisation and add each to
+    /etc/scanx/worker.env by hand (the wizard asks only for the shared one and
+    keeps these lines when it rewrites the file):
+
+      SCANX_GITHUB_TOKEN_<OWNER>=github_pat_...
+
+    <OWNER> is the organisation (or user) name upper-cased, with every character
+    other than A-Z and 0-9 replaced by "_", e.g.
+
+      SCANX_GITHUB_TOKEN_ACME_PLATFORM_PRODUCTS=github_pat_...
+      SCANX_GITHUB_TOKEN_EXAMPLELABS=github_pat_...
+
+    https://github.com/<owner>/... uses that owner's token; owners without one
+    use SCANX_GITHUB_TOKEN. Azure DevOps works the same way per organisation:
+    SCANX_AZDO_TOKEN_<ORG>, falling back to SCANX_AZDO_TOKEN. Then restart the
+    worker and test each organisation:
+
+      sudo systemctl restart scanx-worker
+      sudo scanx setup --check --repo https://github.com/ExampleLabs/<repo>
+
+5.2 Organisation webhook (every push is queued and scanned; this is also the
+    default-branch baseline for the PR gate).
+    Organisation Settings > Webhooks > Add webhook:
+      - Payload URL: https://scanx.acme.com/hooks/github
+      - Content type: application/json
+      - Secret: the "GitHub webhook secret" from the store-now block
+      - Events: Just the push event; Active
+    The ping delivery must show 200 under Recent Deliveries (needs section 7).
+    For the pilot, add the webhook on the two pilot repositories instead.
+
+5.3 Central workflow repository.
+    Create a repository, e.g. acme/scanx-ci, and copy ci/github/scanx.yml from
+    the scanx repository to .github/workflows/scanx.yml in it. In its Settings >
+    Actions > General > Access: allow access from repositories in the
+    organisation. Put the organisation's central scanx.yaml (fail threshold,
+    rules, email mode) there too, e.g. scanx/scanx-ci.yaml.
+
+5.4 Self-hosted runner - on a SEPARATE machine / account.
+    A runner executes whatever workflow targets it, so never put it on the scan
+    server and never run it as "scanx" or root.
+      - On the runner machine: repeat sections 1.2 and 2.1-2.2 (node, git, scanx
+        on the PATH); no PostgreSQL, no env file.
+      - Organisation Settings > Actions > Runners > New self-hosted runner: follow
+        the shown commands, add the label "scanx", install it as a service
+        (sudo ./svc.sh install <runner-user>; sudo ./svc.sh start).
+      - Organisation Settings > Actions > Runner groups > New group "scanx":
+        all repositories, but "Selected workflows" =
+        acme/scanx-ci/.github/workflows/scanx.yml@refs/heads/main only; move the
+        runner into it.
+      - Organisation Settings > Actions > General: do not run workflows from fork
+        pull requests on self-hosted runners.
+
+5.5 Organisation secrets and variables (Settings > Secrets and variables > Actions).
+    Secrets:
+      SCANX_DB_URL          postgres://scanx_ci:<scanx_ci password>@<scan-server>:5432/scanx
+      SCANX_SMTP_HOST, SCANX_SMTP_PORT (2525), SCANX_SMTP_USER, SCANX_SMTP_PASSWORD, SCANX_SMTP_FROM
+      SCANX_CONFIG_READ     only if acme/scanx-ci is private: a read-only token for it
+    Variables:
+      SCANX_CONFIG              scanx/scanx-ci.yaml
+      SCANX_CONFIG_REPOSITORY   acme/scanx-ci
+      SCANX_CONFIG_REF          main
+    The runner reaches PostgreSQL on the scan server: in
+    /etc/postgresql/16/main/postgresql.conf set listen_addresses = '*' (or the
+    VM's internal address), and in pg_hba.conf allow only the runner:
+      host  scanx  scanx_ci  <runner-ip>/32  scram-sha-256
+    then: sudo systemctl reload postgresql; sudo ufw allow from <runner-ip> to any port 5432 proto tcp
+
+5.6 The ruleset (every repository must pass the scan to merge).
+    Organisation Settings > Repository > Rulesets > New branch ruleset:
+      - Enforcement: Active; Target repositories: All (the pilot ones first)
+      - Target branches: Default branch
+      - Require workflows to pass before merging: acme/scanx-ci,
+        .github/workflows/scanx.yml, default branch
+    Details and caveats: ci/github/setup-ruleset.md ("What the gate relies on").
+    Plans without organisation rulesets: ci/github/caller.yml in each repository.
+
+
+6. AZURE DEVOPS
+---------------
+
+6.1 The worker's PAT. User settings > Personal access tokens > New Token:
+    Organization: the organisation (or All accessible organizations if you
+    allowed several), Scopes: Custom defined > Code: Read. Paste it at "Azure
+    DevOps personal access token" in the wizard.
+
+6.2 Service hook, per project ("Code pushed" with basic authentication).
+    Project settings > Service hooks > + > Web Hooks > Next:
+      - Trigger: Code pushed; Repository: [Any] (or the pilot repository);
+        Branch: [Any]
+      - URL: https://scanx.acme.com/hooks/azdo
+      - Basic authentication username / password: "Azure DevOps user" /
+        "Azure DevOps password" from the store-now block
+      - Resource details to send: All
+    Test: the history must show 202 (or 200 for the test event).
+
+6.3 Agent pool "scanx" - on a SEPARATE machine / account (same reasons as 5.4).
+    Organization settings > Agent pools > Add pool > Self-hosted, name "scanx",
+    do not grant access to all pipelines. On the agent machine: node, git,
+    scanx on the PATH (sections 1.2, 2.1-2.2), then download the agent from the
+    pool's "New agent" page and:
+      ./config.sh --unattended --url https://dev.azure.com/<org> --auth pat --token <agent-registration PAT> --pool scanx --agent $(hostname)
+      sudo ./svc.sh install <agent-user>
+      sudo ./svc.sh start
+    Pool > Security > Pipeline permissions: only the <repo>-scanx pipelines.
+    Allow the agent's IP to PostgreSQL as in 5.5.
+
+6.4 Variable group. Pipelines > Library > + Variable group "scanx":
+      SCANX_DB_URL (secret; the scanx_ci URL), SCANX_SMTP_HOST, SCANX_SMTP_PORT,
+      SCANX_SMTP_USER, SCANX_SMTP_PASSWORD (secret), SCANX_SMTP_FROM.
+    Pipeline permissions: the scanx pipelines.
+
+6.5 Per-repository pipeline. Put ci/azure/scanx-template.yml in a central
+    repository (e.g. Project/scanx-ci). In each repository add
+    azure-pipelines.scanx.yml from ci/azure/azure-pipelines.example.yml (replace
+    YOUR-PROJECT/YOUR-CI-REPO) and create a pipeline from it named <repo>-scanx.
+
+6.6 Branch policies (block PRs with new findings). PowerShell 7 on Linux:
+
+      sudo snap install powershell --classic       # or Microsoft's apt repository
+      cd /opt/scanx
+      pwsh
+      PS> $env:AZDO_PAT = Read-Host -MaskInput 'PAT (Code Read, Build Read, Policy Read & write)'
+      PS> ./ci/azure/apply-branch-policies.ps1 -Organization contoso -Project Web -WhatIf
+      PS> ./ci/azure/apply-branch-policies.ps1 -Organization contoso -Project Web
+      PS> exit
+
+    Options: -Repository <name> (one repository, e.g. the pilot),
+    -PipelineNamePattern '{repo}-scanx' (default), -PipelineId <id> (one shared
+    pipeline).
+
+
+7. TLS REVERSE PROXY (NGINX + CERTBOT)
+--------------------------------------
+
+The worker's listener speaks plain HTTP on 127.0.0.1:8088. Only the proxy is
+reachable from GitHub / Azure DevOps, and it forwards ONLY /hooks/*. DNS:
+scanx.acme.com must point at this VM (or at the proxy host).
+
+      sudo apt-get install -y nginx certbot python3-certbot-nginx
+
+    Create /etc/nginx/sites-available/scanx with:
+
+      server {
+          listen 80;
+          server_name scanx.acme.com;
+          client_max_body_size 1m;
+          location /hooks/ {
+              proxy_pass http://127.0.0.1:8088;
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-For $remote_addr;
+              proxy_set_header X-Forwarded-Proto $scheme;
+          }
+          location / {
+              return 404;
+          }
+      }
+
+      sudo ln -s /etc/nginx/sites-available/scanx /etc/nginx/sites-enabled/scanx
+      sudo nginx -t && sudo systemctl reload nginx
+      sudo certbot --nginx -d scanx.acme.com --redirect
+
+    certbot adds the certificate, the 443 server and the http->https redirect,
+    and renews automatically (systemctl list-timers | grep certbot). Check:
+
+      curl -i https://scanx.acme.com/hooks/github     # 405 (GET not allowed) = reaches the worker
+      curl -i https://scanx.acme.com/healthz          # 404 = not exposed
+
+    Optional hardening: allow only GitHub's hook ranges (the "hooks" list of
+    https://api.github.com/meta) and Microsoft's Azure DevOps ranges in the
+    firewall for 443.
+
+    On RHEL: sudo dnf -y install nginx certbot python3-certbot-nginx, put the
+    server block in /etc/nginx/conf.d/scanx.conf, and allow the proxy to connect:
+    sudo setsebool -P httpd_can_network_connect 1
+
+
+8. DASHBOARD HOOKUP (OPTIONAL)
+------------------------------
+
+scanx has no web interface of its own. A dashboard or any other tool of yours
+can read scan history, record triage decisions and queue scans straight from
+the database. Give it its own role, which builds on scanx_triage (created by
+the wizard). As the owner:
+
+      psql "postgres://scanx_owner@localhost:5432/scanx"
+
+      CREATE ROLE scanx_dashboard LOGIN;
+      \password scanx_dashboard
+      GRANT scanx_triage TO scanx_dashboard;
+      -- The scan queue (list / submit / cancel). Skip these to keep queueing CLI-only.
+      GRANT SELECT, INSERT ON scanx.scan_requests TO scanx_dashboard;
+      GRANT UPDATE (status, finished_at) ON scanx.scan_requests TO scanx_dashboard;
+      GRANT USAGE ON SEQUENCE scanx.scan_requests_id_seq TO scanx_dashboard;
+      \q
+
+    (Type the password at the \password prompt; never put it in a file.)
+
+    Give the tool its connection through its own secret store, never a file in git:
+      postgresql://scanx_dashboard:<password>@<scan-server>:5432/scanx   (schema: scanx)
+    Allow its host in pg_hba.conf (as in 5.5, role scanx_dashboard).
+    A tool that writes triage decisions must keep docs/operations/triage-contract.md.
+
+
+9. VERIFY END TO END
+--------------------
+
+Commands that talk to the database need SCANX_DB_URL. As root, run them as the
+service account with the worker's env file:
+
+      sudo -u scanx sh -c 'set -a; . /etc/scanx/worker.env; set +a; exec scanx queue submit https://github.com/acme/pilot-app --ref main --email-to you@acme.com --path /var/lib/scanx'
+      sudo -u scanx sh -c 'set -a; . /etc/scanx/worker.env; set +a; exec scanx queue list --path /var/lib/scanx'
+      sudo -u scanx sh -c 'set -a; . /etc/scanx/worker.env; set +a; exec scanx queue show <id> --path /var/lib/scanx'
+      sudo -u scanx sh -c 'set -a; . /etc/scanx/worker.env; set +a; exec scanx history list --project github.com/acme/pilot-app --path /var/lib/scanx'
+      curl http://127.0.0.1:8088/healthz        # {"ok":true,"db":true,"running":0,"queued":0}
+      sudo scanx setup --check --repo https://github.com/acme/pilot-app
+
+    Expect: the request goes queued -> running -> done, "queue show" gives a scan
+    id and exit code 0 or 1 (1 = findings, still "done"), and you receive the
+    email with the PDF and JSON (the first scan of a branch counts every finding
+    as new).
+
+    Push test: push a commit to the pilot repository. GitHub's Recent Deliveries
+    (or the Azure service hook history) shows 202, "queue list" shows a
+    github-webhook / azdo-webhook request, and it completes. Push a commit that
+    adds nothing new: no email ("new-only").
+
+    Then continue with docs/operations/pilot-checklist.md (CI gate, triage,
+    digest).
+
+
+10. DAY-2 OPERATIONS
+--------------------
+
+10.1 Logs and control.
+
+      journalctl -u scanx-worker -f                 # follow
+      journalctl -u scanx-worker --since today
+      sudo systemctl restart scanx-worker
+      sudo scanx service status --platform systemd --name scanx-worker
+      sudo -u scanx sh -c 'set -a; . /etc/scanx/worker.env; set +a; exec scanx queue list --status failed --path /var/lib/scanx'
+
+    Log lines never contain secrets (tokens, passwords and URLs are masked).
+
+10.2 Upgrade scanx.
+
+      cd /opt/scanx
+      sudo git pull
+      sudo npm ci
+      sudo npm run build
+      sudo scanx setup          # Enter everywhere; "Create or update the roles" = y
+                                # (migrates the schema, re-applies the grants),
+                                # "set a new password?" = n; "Install ... service" = y
+      sudo systemctl restart scanx-worker
+
+    The worker's own role cannot change the schema: if the worker fails to start
+    after an upgrade with "scanx worker: cannot use postgres://...: permission
+    denied ...", the migrate step (roles = y) was missed.
+    Upgrade the runners' scanx the same way (2.1).
+
+10.3 Adding repositories. Either re-run "sudo scanx setup" and add the
+     organisation / pattern, or edit queue.allowedRepos in
+     /var/lib/scanx/scanx.yaml, then:
+
+      sudo systemctl restart scanx-worker
+
+     To keep a repository out although a pattern matches it (e.g. the scanx
+     repository itself, whose test fixtures are deliberately vulnerable), list
+     it under queue.deniedRepos; it wins over allowedRepos at submit, webhook
+     intake and claim:
+
+      queue:
+        deniedRepos:
+          - https://github.com/acme/scanx
+
+10.4 Rotating secrets.
+      - Git tokens, SMTP password: create the new one, "sudo scanx setup", type
+        the new value at its question (Enter keeps the others), restart.
+      - Database passwords: "sudo scanx setup", roles = y, "set a new password?"
+        = y for that role; update the CI secret / variable group / dashboard with
+        the newly printed password; restart the worker.
+      - Webhook secrets: "sudo scanx setup", "generate new ones" = y, then update
+        the GitHub webhook and every Azure service hook at once.
+      - The scanx_owner password: sudo -u postgres psql -c '\password scanx_owner'
+
+10.5 Backups (history, triage decisions and the queue live in schema scanx).
+
+      sudo -u postgres pg_dump -Fc -n scanx scanx > /var/backups/scanx-$(date +%F).dump
+      # restore into an empty database "scanx":
+      sudo -u postgres pg_restore -d scanx /var/backups/scanx-<date>.dump
+
+    Also back up /var/lib/scanx/scanx.yaml and /etc/scanx/worker.env (the
+    latter encrypted - it holds every secret). queue.workDir (mirrors) needs no
+    backup; it is re-cloned.
+
+10.6 Disk. Mirrors grow with the number of repositories:
+
+      du -sh /var/lib/scanx/.scanx-work
+
+10.7 Dependency (SCA) scanning for every queued scan. By default a queued scan
+     runs the analyzers the scanned repository's own scanx.yaml names (secrets
+     and sast when it names none). To scan dependencies in every queued scan,
+     first fill the advisory database as the scanx user (section 2.3), then add
+     to /var/lib/scanx/scanx.yaml
+
+      sca:
+        enabled: true
+
+     and restart the worker:
+
+      sudo -u scanx -H scanx sca update /var/lib/scanx
+      sudo systemctl restart scanx-worker
+
+     When the worker's scanx.yaml enables sca or names "analyzers", its list is
+     used for every request that names none (a request's own analyzers still
+     win). Queued scans always read the advisory database at the WORKER's
+     sca.dbPath ("~" = the scanx user's home), never the repository's.
+
+     Upgrade note: a scanx.yaml written by "scanx init" names
+     "analyzers: [secrets, sast]", which now applies to EVERY queued scan
+     (repositories' own lists are ignored). Delete or comment out that line to
+     let each repository decide again. The worker says which applies when it
+     starts:
+
+      journalctl -u scanx-worker | grep "queued scans"
+
+
+11. TROUBLESHOOTING
+-------------------
+
+  Symptom: setup says "the service account 'scanx' does not exist"
+  Fix:     create it (section 1.5) and run setup again.
+
+  Symptom: "owner login FAILED ... password authentication failed"
+  Fix:     wrong scanx_owner password, or pg_hba.conf does not allow
+           scram-sha-256 on 127.0.0.1 (RHEL: section 1.3).
+
+  Symptom: "owner login FAILED ... may not create roles"
+  Fix:     sudo -u postgres psql -c 'ALTER ROLE scanx_owner CREATEROLE'
+
+  Symptom: database FAILED "schema scanx is at v0"
+  Fix:     the roles step did not run: sudo scanx setup, roles = y.
+
+  Symptom: git FAILED "Authentication failed" / 401 / 403
+  Fix:     GitHub: the fine-grained token lacks Contents: Read on that
+           repository, is expired, or awaits organisation approval. Azure: the
+           PAT lacks Code (Read) or is expired / for another organisation.
+
+  Symptom: queue request refused "not in queue.allowedRepos"
+  Fix:     add the organisation / pattern (10.3). Azure repositories need
+           https://dev.azure.com/<org>/** (or .../<org>/<project>/**).
+
+  Symptom: smtp FAILED with a timeout
+  Fix:     outbound 2525 blocked (nc -vz <relay> 2525), or 587 configured.
+
+  Symptom: smtp FAILED "authentication failed" / "535"
+  Fix:     wrong SMTP user / password; re-run setup and retype the password.
+
+  Symptom: no report email although the scan is "done"
+  Fix:     email.mode new-only and nothing new; or the committer is outside
+           queue.allowedEmailDomains or a no-reply address; see "queue show".
+
+  Symptom: webhook FAILED in --check / GitHub delivery shows 502
+  Fix:     the worker is not running or not listening (journalctl -u
+           scanx-worker); queue.listenPort in scanx.yaml must match the
+           proxy_pass port.
+
+  Symptom: GitHub delivery 401 / Azure hook 401
+  Fix:     the secret / basic-auth credentials differ from the env file; 503:
+           the variables are missing from /etc/scanx/worker.env.
+
+  Symptom: requests stuck "running"
+  Fix:     a worker died; after queue.staleAfterMs they are requeued
+           automatically (or failed after queue.maxAttempts).
+
+  Symptom: env file FAILED "has mode 0644"
+  Fix:     sudo chmod 600 /etc/scanx/worker.env
+
+  Symptom: worker exits at start "cannot use postgres://...: permission denied"
+  Fix:     the schema was upgraded without the grants: sudo scanx setup, roles = y.
+
+  Symptom: CI job "history not recorded"
+  Fix:     the runner cannot reach PostgreSQL (pg_hba.conf / firewall, 5.5) or
+           SCANX_DB_URL (scanx_ci) is wrong.
+
+  Symptom: "node: <file>: not found" (exit 9) from a command with --env-file
+  Fix:     Node itself also reads "--env-file" and stops when the file does not
+           exist; give the right path (or leave --env-file out: "scanx setup
+           --check" defaults to the platform's secrets file).
+
+  Symptom: SCA findings missing
+  Fix:     the advisory database was never downloaded for the scanx user (2.3).
+
+
+APPENDIX A - WINDOWS SERVER
+---------------------------
+
+A.1 Prerequisites (elevated PowerShell):
+
+      winget install --id OpenJS.NodeJS.LTS -e
+      winget install --id Git.Git -e
+      winget install --id PostgreSQL.PostgreSQL.16 -e     # or the EDB installer; skip for a remote database
+
+    Firewall: outbound 443 and 2525 as in 1.4; the webhook port stays on
+    127.0.0.1 behind IIS ARR / nginx for Windows (section 7 applies unchanged
+    apart from the proxy's configuration syntax).
+
+A.2 scanx:
+
+      git clone <scanx-repository-url> C:\scanx
+      cd C:\scanx
+      npm ci
+      npm run build
+      Set-Content -Path C:\scanx\scanx.cmd -Value '@"%ProgramFiles%\nodejs\node.exe" "C:\scanx\packages\cli\dist\main.js" %*'
+      [Environment]::SetEnvironmentVariable('Path', $env:Path + ';C:\scanx', 'Machine')
+      # open a new elevated PowerShell, then:
+      scanx --version
+
+A.3 Service account: a group-managed service account (gMSA), e.g.
+    CORP\svc-scanx$ (installed with Install-ADServiceAccount): it needs no
+    password in the service definition. (A normal account needs its password
+    set in services.msc after install; a virtual "NT SERVICE\..." account does
+    not exist before the service does, so the wizard's ACL step would fail.)
+    Empty = LocalSystem (full control of the machine; avoid).
+
+A.4 Database: in "SQL Shell (psql)" as postgres:
+
+      CREATE ROLE scanx_owner LOGIN CREATEROLE;
+      \password scanx_owner
+      CREATE DATABASE scanx OWNER scanx_owner;
+
+A.5 WinSW: download WinSW-x64.exe from the WinSW GitHub releases to C:\tools.
+
+A.6 The wizard, in an elevated PowerShell:
+
+      scanx setup
+
+    Differences from section 4: platform "windows"; worker directory
+    [C:\ProgramData\scanx]; secrets file [C:\ProgramData\scanx\worker.env];
+    service account e.g. CORP\svc-scanx$; at "Install and start" it asks for the
+    WinSW path (C:\tools\WinSW-x64.exe). The env file gets an ACL without
+    inheritance: the service account (read), Administrators and SYSTEM (full);
+    the worker directory grants the service account Modify. Check it:
+
+      icacls C:\ProgramData\scanx\worker.env
+
+A.7 Operations:
+
+      scanx service status --platform windows --name scanx-worker --workdir C:\ProgramData\scanx
+      scanx service stop --platform windows --name scanx-worker --workdir C:\ProgramData\scanx
+      scanx service start --platform windows --name scanx-worker --workdir C:\ProgramData\scanx
+      Get-Content C:\ProgramData\scanx\logs\*.log -Tail 50 -Wait
+      scanx setup --check --repo https://github.com/acme/pilot-app
+
+    Environment for queue / history commands in PowerShell:
+
+      Get-Content C:\ProgramData\scanx\worker.env | Where-Object { $_ -match '^[A-Z_]+=' } | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v.Trim("'", '"') }
+      scanx queue list --path C:\ProgramData\scanx
+
+    Branch policies: pwsh ./ci/azure/apply-branch-policies.ps1 (section 6.6).
+
+
+APPENDIX B - DOCKER
+-------------------
+
+Use this when the scan server should run the worker in a container. It expects
+an existing PostgreSQL reachable from the host and from the container (sections
+1.3 and 3 on the host or another server).
+
+B.1 Install Docker Engine with the compose plugin (docs.docker.com, "Install
+    Docker Engine on Ubuntu"), then sections 2.1-2.2 on the host (the CLI runs
+    the wizard; the image builds from /opt/scanx).
+
+B.2 The wizard:
+
+      cd /srv
+      sudo scanx setup
+
+    Platform "docker"; worker directory [/srv/scanx-docker]; secrets file
+    [/srv/scanx-docker/.env]; the listen address defaults to 0.0.0.0 (inside the
+    container; compose publishes the port on 127.0.0.1 of the host only). For
+    the database host give an address the CONTAINER can reach (not "localhost":
+    the host's internal IP or DNS name, with pg_hba.conf allowing the docker
+    network, e.g. 172.17.0.0/16). "Install the Docker files now" writes
+    Dockerfile, docker-compose.yml and .env.example next to scanx.yaml.
+
+B.3 Delete the "postgres" service and the worker's "depends_on" from
+    docker-compose.yml (you use the existing database), then:
+
+      cd /srv/scanx-docker
+      sudo docker compose up -d --build
+      sudo docker compose logs -f worker
+      sudo scanx setup --check --platform docker --path /srv/scanx-docker --env-file /srv/scanx-docker/.env
+
+    The OSV advisory database: run "scanx sca update" inside the container
+    (sudo docker compose exec worker node /opt/scanx/packages/cli/dist/main.js sca update /var/lib/scanx)
+    again
+    after every "up --build" (the container's home is not a volume), or mount a
+    host copy. Upgrades: git pull + docker compose up -d --build.

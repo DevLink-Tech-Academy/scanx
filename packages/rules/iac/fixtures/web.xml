@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- http-only is off and secure is missing (the absent clause reports at the document root). -->
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="5.0"> <!-- expect-finding: iac.java-webxml -->
+  <session-config>
+    <cookie-config>
+      <http-only>false</http-only> <!-- expect-finding: iac.java-webxml -->
+    </cookie-config>
+  </session-config>
+</web-app>

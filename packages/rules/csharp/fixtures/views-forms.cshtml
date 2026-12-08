@@ -1,0 +1,24 @@
+@model Shop.Models.Profile
+@* Antiforgery tokens in Razor view forms. *@
+@using (Html.BeginForm("Save", "Profile")) { @* expect-finding: cs.view-form-no-antiforgery covers: MVC Html.BeginForm *@
+    <input name="a" />
+}
+@using (Html.BeginForm("Save", "Profile", FormMethod.Post))
+{
+    @Html.AntiForgeryToken()
+    <input name="a" />
+}
+@using (Html.BeginForm("Search", "Profile", FormMethod.Get))
+{
+    <input name="q" />
+}
+@using (Ajax.BeginForm("Save", new AjaxOptions { HttpMethod = "POST" })) { @* expect-finding: cs.view-form-no-antiforgery *@
+    <input name="b" />
+}
+<form method="post" action="/profile/delete"> @* expect-finding: cs.view-form-no-antiforgery *@
+    <button>Delete</button>
+</form>
+<form action="/search"><input name="q" /></form>
+<form method="post" action="/profile/rename">
+    <input type="hidden" name="__RequestVerificationToken" value="@ViewBag.Token" />
+</form>

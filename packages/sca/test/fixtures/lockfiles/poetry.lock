@@ -1,0 +1,15 @@
+[[package]]
+name = "Jinja2"
+version = "2.11.2"
+description = "templates"
+category = "main"
+
+[[package]]
+name = "pytest"
+version = "6.2.0"
+category = "dev"
+
+[[package]]
+name = "urllib3"
+version = "1.26.4"
+category = "main"

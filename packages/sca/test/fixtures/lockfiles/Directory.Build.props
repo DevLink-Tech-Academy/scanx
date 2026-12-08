@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    These files are SCA parser fixtures, not a project to build. IDEs (C# Dev Kit) restore App.csproj on
+    their own, and NuGet rewrites a packages.lock.json found beside a project; opt out so the fixture
+    stays as committed.
+  -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>

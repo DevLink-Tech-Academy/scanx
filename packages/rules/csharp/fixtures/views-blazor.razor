@@ -1,0 +1,9 @@
+@page "/bio"
+@* A Blazor component: MarkupString renders raw markup. *@
+<div>@((MarkupString)Bio)</div> @* expect-finding: cs.view-raw-output covers: Blazor MarkupString *@
+<div>@Bio</div>
+<button @onclick="Save">Save</button>
+@code {
+    [Parameter] public string Bio { get; set; }
+    private void Save() { }
+}

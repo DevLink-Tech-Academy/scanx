@@ -1,0 +1,16 @@
+# Hardened: production settings.
+server:
+  error:
+    include-stacktrace: never
+  ssl:
+    enabled-protocols: TLSv1.2,TLSv1.3
+spring:
+  web:
+    cors:
+      allowed-origins: "https://app.example.com"
+      allow-credentials: true
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -1,0 +1,32 @@
+@model Shop.Models.Profile
+@* Output encoding in a Razor view. *@
+<h1>@Model.Name</h1>
+<p>Contact support@example.com or @@shop.</p>
+<div>@Html.Raw(Model.Bio)</div> @* expect-finding: cs.view-raw-output expect-finding: cs.xss covers: Razor views *@
+<div>@Html.Raw(ViewBag.Banner)</div> @* expect-finding: cs.view-raw-output expect-finding: cs.xss *@
+<div>@Html.Raw("<b>static</b>")</div>
+<div>@Html.Raw(HttpUtility.HtmlEncode(Model.Bio))</div>
+<script>
+  var name = '@Model.Name'; @* expect-finding: cs.view-script-context covers: Razor script context *@
+  var cfg = @Html.Raw(Json.Encode(Model.Settings)); @* expect-finding: cs.view-script-context expect-finding: cs.xss *@
+  var home = '@Url.Action("Index", "Home")';
+  var safe = '@HttpUtility.JavaScriptStringEncode(Model.Name)';
+  var count = @Model.Items.Count; @* expect-finding: cs.view-script-context *@
+</script>
+<button onclick="select('@Model.Id')">Pick</button> @* expect-finding: cs.view-script-context *@
+<a href="javascript:show('@Model.Name')">show</a> @* expect-finding: cs.view-script-context *@
+<a href="@Model.Website">site</a> @* expect-finding: cs.view-url-attribute covers: Razor URL attributes *@
+<a href="@Url.Action("Details", new { id = Model.Id })">details</a>
+<a href="/profiles/@Model.Id">profile</a>
+<img src="@Model.AvatarUrl" alt="@Model.Name" /> @* expect-finding: cs.view-url-attribute *@
+<p title="@Model.Name" class="@(Model.Active ? "on" : "off")">@Model.Name</p>
+@foreach (var item in Model.Items)
+{
+    <li>@item.Title @Html.Raw(item.Html)</li> @* expect-finding: cs.view-raw-output *@
+}
+<div>@(new HtmlString(Model.Bio))</div> @* expect-finding: cs.view-raw-output expect-finding: cs.xss expect-finding: cs.autoescape-disabled *@
+<div>@MvcHtmlString.Create(Model.Bio)</div> @* expect-finding: cs.view-raw-output expect-finding: cs.autoescape-disabled *@
+<div>@(Model.Rich ? Html.Raw(Model.Bio) : Html.Raw(Model.Name))</div> @* expect-finding: cs.view-raw-output expect-finding: cs.xss *@
+<div>@(new HtmlString("<br/>"))</div>
+<div>@MvcHtmlString.Create("<hr/>")</div>
+<script>var model = @Json.Serialize(Model);</script>

@@ -1,0 +1,24 @@
+{
+  "id": "GHSA-withdrawn-0000",
+  "schema_version": "1.6.0",
+  "summary": "Withdrawn advisory",
+  "withdrawn": "2022-01-01T00:00:00Z",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "npm",
+        "name": "lodash"
+      },
+      "ranges": [
+        {
+          "type": "SEMVER",
+          "events": [
+            {
+              "introduced": "0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

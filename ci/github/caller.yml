@@ -1,0 +1,17 @@
+# .github/workflows/scanx.yml in a repository, for plans without organisation rulesets
+# (and wherever the default-branch baseline should come from CI rather than the worker's
+# push webhook). Replace YOUR-ORG/YOUR-CI-REPO with the central repository holding
+# ci/github/scanx.yml (as .github/workflows/scanx.yml). The organisation secrets are passed
+# through. Pushes to every branch, the default branch included, are scanned and recorded.
+name: scanx
+on:
+  push:
+  pull_request:
+jobs:
+  scanx:
+    uses: YOUR-ORG/YOUR-CI-REPO/.github/workflows/scanx.yml@main
+    secrets: inherit
+    # Optional: scan with the central config (the repo's scanx.yaml may then only add excludes).
+    # with:
+    #   config: scanx/scanx-ci.yaml
+    #   config-repository: YOUR-ORG/YOUR-CI-REPO

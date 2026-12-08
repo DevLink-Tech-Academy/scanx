@@ -1,0 +1,1672 @@
+# Shared source set (Plan 7 Task 2): every taint rule in this pack inherits
+# these (a rule opts out with `inherit-sources: false`). Rules list only what is
+# specific to them — sinks, sanitizers, and (java) parameter-annotation sources,
+# which extends-sources cannot carry.
+extends-sources:
+  languages: [csharp]
+  sources:
+    - { pattern: "Request.QueryString[$X]" }
+    - { pattern: "Request.Form[$X]" }
+    - { pattern: "Request.Cookies[$X]" }
+    - { pattern: "Request.Headers[$X]" }
+    - { pattern: "Request.Query[$X]" }
+    - { pattern: "$CTL.Text" }
+rules:
+  - id: cs.cmd-injection
+    severity: critical
+    languages: [csharp]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    message: User-controlled data reaches process execution
+    fix: Never build shell command lines from user input; validate against an allowlist.
+    constraints:
+      # FileName / Arguments are common property names: only a ProcessStartInfo receiver (by name).
+      - { metavar: PSI, matches: '(^_?psi$|[Ss]tartInfo$|[Pp]rocessInfo$|[Pp]rocess[Ss]tart[Ii]nfo$)' }
+      # CliWrap's argument array and builder lambda escape each argument.
+      - { metavar: DATA, matches: '^(?!new\s*(string\s*)?\[|\(?\s*\w+\s*\)?\s*=>)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Process.Start($DATA, ...)" }
+        - { pattern: "$PSI.FileName = $DATA" }
+        - { pattern: "$PSI.Arguments = $DATA" }
+        - { pattern: "Cli.Wrap($DATA)" }
+        - { pattern: "$CW.WithArguments($DATA, ...)" }
+  - id: cs.sql-injection
+    severity: critical
+    languages: [csharp]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: User-controlled data reaches a SQL command
+    fix: Use SqlParameter placeholders instead of string concatenation.
+    constraints:
+      # Dapper: Query / Execute are common method names, so the receiver must be named like a connection.
+      - { metavar: DC, matches: '(^_?(db|cn|con|cnn)$|[Cc]onn(ection)?$|\.(GetDbConnection|CreateConnection|OpenConnection)\(\)$)' }
+      - { metavar: DM, matches: '^(Query|QueryAsync|QueryFirst|QueryFirstAsync|QueryFirstOrDefault|QueryFirstOrDefaultAsync|QuerySingle|QuerySingleAsync|QuerySingleOrDefault|QuerySingleOrDefaultAsync|QueryMultiple|QueryMultipleAsync|Execute|ExecuteAsync|ExecuteScalar|ExecuteScalarAsync|ExecuteReader|ExecuteReaderAsync)$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "new SqlCommand($DATA, ...)" }
+        - { pattern: "new SQLiteDataAdapter($DATA, ...)" }
+        - { pattern: "new MySqlCommand($DATA, ...)" }
+        - { pattern: "new MySqlDataAdapter($DATA, ...)" }
+        - { pattern: "new SQLiteCommand($DATA, ...)" }
+        - { pattern: "new SqlDataAdapter($DATA, ...)" }
+        - { pattern: "new NpgsqlCommand($DATA, ...)" }
+        - { pattern: "$CTX.Database.ExecuteSqlRaw($DATA, ...)" }
+        - { pattern: "$SET.FromSqlRaw($DATA, ...)" }
+        - { pattern: "$CMD.CommandText = $DATA" }
+        - { pattern: "$DC.$DM($DATA, ...)" }
+        - { pattern: "$DC.$DM<$DT>($DATA, ...)" }
+  - id: cs.ssrf
+    severity: high
+    languages: [csharp]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: User-controlled URL reaches an outbound HTTP request
+    fix: Validate the URL against an allowlist of hosts.
+    constraints:
+      # GetAsync / PostAsync / SendAsync are common method names (caches, repositories, buses):
+      # only a receiver named like an HttpClient. Bare client / _client / _http are
+      # excluded: cache, SDK and gRPC clients share them (limit: an HttpClient held
+      # in a field named _client is a FN).
+      - { metavar: HCR, matches: '^(_?[Hh]ttp[Cc]lient|hc|_?[Hh]ttp[Cc]lient[A-Z]\w*|(\w+\.)?CreateClient\(.*\))$' }
+      - { metavar: HCM, matches: '^(GetAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync|GetByteArrayAsync|GetStreamAsync)$' }
+      # Flurl: string / Url extension methods only Flurl defines — any tainted receiver.
+      - { metavar: FLM, matches: '^(GetStringAsync|GetJsonAsync|GetBytesAsync|GetStreamAsync|PostJsonAsync|PostStringAsync|PostUrlEncodedAsync|PostMultipartAsync|PutJsonAsync|PutStringAsync|PatchJsonAsync|PatchStringAsync|SendJsonAsync|SendStringAsync|SendUrlEncodedAsync|DownloadFileAsync)$' }
+      # Flurl's generic verbs (GetAsync, DeleteAsync, SendAsync, ...) are shared with
+      # repositories, buses and domain objects: only on a URL-shaped receiver
+      # (new Url(...) / new Flurl.Url(...), or a Flurl builder call right before the verb).
+      - { metavar: FLG, matches: '^(GetAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync|HeadAsync|OptionsAsync|SendAsync)$' }
+      - { metavar: FLB, matches: '^(AppendPathSegments?|SetQueryParams?|SetFragment|WithHeaders?|WithOAuthBearerToken|WithBasicAuth|WithTimeout|WithCookies?|AllowHttpStatus|AllowAnyHttpStatus|WithAutoRedirect)$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$WC.DownloadString($DATA)" }
+        - { pattern: "$HC.GetStringAsync($DATA)" }
+        # HttpClient request methods (the URI is the first argument; a request message carries it).
+        - { pattern: "$HCR.$HCM($DATA, ...)" }
+        - { pattern: "$HCR.SendAsync($DATA, ...)" }
+        # WebRequest factories (HttpWebRequest / FtpWebRequest).
+        - { pattern: "WebRequest.Create($DATA)" }
+        - { pattern: "WebRequest.CreateHttp($DATA)" }
+        - { pattern: "HttpWebRequest.Create($DATA)" }
+        # RestSharp: base URL of the client, or an absolute resource of the request.
+        - { pattern: "new RestClient($DATA, ...)" }
+        - { pattern: "new RestClientOptions($DATA, ...)" }
+        - { pattern: "new RestRequest($DATA, ...)" }
+        # Flurl: a URL string (or Url) that sends a request.
+        - { pattern: "$DATA.$FLM(...)" }
+        - { pattern: "$DATA.$FLM<$FLT>(...)" }
+        - { pattern: "new Url($DATA).$FLG(...)" }
+        - { pattern: "new Flurl.Url($DATA).$FLG(...)" }
+        - { pattern: "$DATA.$FLB(...).$FLG(...)" }
+  - id: cs.weak-hash-md5
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: MD5 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: "MD5.Create()" }
+      # Phase 4: legacy provider classes, the one-shot static API, name-based factories, BouncyCastle.
+      - { pattern: "new $M5()" }
+      - { pattern: "MD5.HashData(...)" }
+      - { pattern: "MD5.HashDataAsync(...)" }
+      - { pattern: "MD5.TryHashData(...)" }
+      - { pattern: "HashAlgorithm.Create($M5N)" }
+      - { pattern: "CryptoConfig.CreateFromName($M5N)" }
+    constraints:
+      - { metavar: M5, matches: '(^|\.)(MD5CryptoServiceProvider|MD5Cng|MD5Digest)$' }
+      - { metavar: M5N, matches: '^"(System\.Security\.Cryptography\.)?MD5"$' }
+  - id: cs.weak-hash-sha1
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: SHA-1 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: "SHA1.Create()" }
+      # Phase 4: legacy provider classes, the one-shot static API, name-based factories, BouncyCastle.
+      - { pattern: "new $S1()" }
+      - { pattern: "SHA1.HashData(...)" }
+      - { pattern: "SHA1.HashDataAsync(...)" }
+      - { pattern: "SHA1.TryHashData(...)" }
+      - { pattern: "HashAlgorithm.Create($S1N)" }
+      - { pattern: "CryptoConfig.CreateFromName($S1N)" }
+    constraints:
+      - { metavar: S1, matches: '(^|\.)(SHA1Managed|SHA1CryptoServiceProvider|SHA1Cng|Sha1Digest)$' }
+      - { metavar: S1N, matches: '^"(System\.Security\.Cryptography\.)?SHA-?1"$' }
+  - id: cs.path-traversal
+    severity: high
+    languages: [csharp]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: User-controlled data selects a filesystem path (path traversal)
+    fix: Reduce the name to its final component (basename) and resolve it under a fixed directory; never pass request data as a path.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "File.ReadAllText($DATA, ...)" }
+        - { pattern: "File.ReadAllBytes($DATA)" }
+        - { pattern: "File.ReadAllLines($DATA, ...)" }
+        - { pattern: "File.OpenRead($DATA)" }
+        - { pattern: "File.Open($DATA, ...)" }
+        - { pattern: "new FileStream($DATA, ...)" }
+        - { pattern: "new StreamReader($DATA, ...)" }
+        - { pattern: "File.Delete($DATA)" }
+        - { pattern: "PhysicalFile($DATA, ...)" }
+        - { pattern: "Response.TransmitFile($DATA, ...)" }
+        - { pattern: "Response.WriteFile($DATA, ...)" }
+        # System.IO.Directory / DirectoryInfo (phase 3).
+        - { pattern: "Directory.GetFiles($DATA, ...)" }
+        - { pattern: "Directory.EnumerateFiles($DATA, ...)" }
+        - { pattern: "Directory.GetDirectories($DATA, ...)" }
+        - { pattern: "Directory.EnumerateDirectories($DATA, ...)" }
+        - { pattern: "Directory.GetFileSystemEntries($DATA, ...)" }
+        - { pattern: "Directory.EnumerateFileSystemEntries($DATA, ...)" }
+        - { pattern: "Directory.Delete($DATA, ...)" }
+        - { pattern: "new DirectoryInfo($DATA)" }
+      sanitizers:
+        - { pattern: "Path.GetFileName($X)" }
+  - id: cs.file-write
+    severity: high
+    languages: [csharp]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: User-controlled data selects the path of a file write
+    fix: Choose write destinations server-side; reduce any user-supplied name to its basename under a fixed directory.
+    constraints:
+      # OpenWrite / CreateText / AppendText are also blob / stream API names: only a receiver named like a FileInfo.
+      - { metavar: FIW, matches: '^(_?fi|_?fileInfo|_?\w+FileInfo)$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "File.WriteAllText($DATA, ...)" }
+        - { pattern: "File.WriteAllBytes($DATA, ...)" }
+        - { pattern: "File.AppendAllText($DATA, ...)" }
+        - { pattern: "File.Create($DATA, ...)" }
+        - { pattern: "new StreamWriter($DATA, ...)" }
+        - { pattern: "File.Copy($S, $DATA, ...)" }
+        - { pattern: "File.Move($S, $DATA, ...)" }
+        - { pattern: "$F.SaveAs($DATA)" }
+        # System.IO.FileInfo writers and Directory.CreateDirectory (phase 3). Create() is a
+        # common method name: only on an inline new FileInfo(path).
+        - { pattern: "new FileInfo($DATA).Create()" }
+        - { pattern: "new FileInfo($DATA).CreateText()" }
+        - { pattern: "new FileInfo($DATA).OpenWrite()" }
+        - { pattern: "new FileInfo($DATA).AppendText()" }
+        # ... or on a receiver named like a FileInfo, built from the tainted path.
+        - { pattern: "$FIW.OpenWrite()" }
+        - { pattern: "$FIW.CreateText()" }
+        - { pattern: "$FIW.AppendText()" }
+        - { pattern: "Directory.CreateDirectory($DATA, ...)" }
+      sanitizers:
+        - { pattern: "Path.GetFileName($X)" }
+  - id: cs.file-upload-path
+    severity: high
+    languages: [csharp]
+    cwe: CWE-434
+    owasp: "A04:2021"
+    message: An uploaded file's client-supplied name selects where it is written
+    fix: Store uploads under a server-generated name, or at least the basename of the client name, inside a fixed directory.
+    # Own source: HttpPostedFile / IFormFile client-supplied name.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$F.FileName" }
+      sinks:
+        - { pattern: "File.WriteAllText($DATA, ...)" }
+        - { pattern: "File.WriteAllBytes($DATA, ...)" }
+        - { pattern: "File.AppendAllText($DATA, ...)" }
+        - { pattern: "File.Create($DATA, ...)" }
+        - { pattern: "new StreamWriter($DATA, ...)" }
+        - { pattern: "File.Copy($S, $DATA, ...)" }
+        - { pattern: "File.Move($S, $DATA, ...)" }
+        - { pattern: "$F.SaveAs($DATA)" }
+        - { pattern: "new FileStream($DATA, ...)" }
+      sanitizers:
+        - { pattern: "Path.GetFileName($X)" }
+  - id: cs.xss
+    severity: high
+    languages: [csharp]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTML response without encoding (XSS)
+    fix: HTML-encode user data for its output context, or render it through an auto-escaping template.
+    constraints:
+      # Content(...) results are XSS only when declared HTML (a literal or MediaTypeNames.Text.Html).
+      - { metavar: HTMLCT, matches: '^("text/html|(\w+\.)*Text\.Html$)' }
+    # A response the handler declares non-HTML (JSON / plain text) is not rendered as markup
+    # (sink entries take no context operators, so this is rule-wide).
+    function-not-contains:
+      - '$CTR.Response.ContentType = "application/json"'
+      - '$CTR.Response.ContentType = "text/plain"'
+      - '$CTR.Response.ContentType = MediaTypeNames.Application.Json'
+      - '$CTR.Response.ContentType = MediaTypeNames.Text.Plain'
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Response.Write($DATA)" }
+        - { pattern: "$CTL.InnerHtml = $DATA" }
+        - { pattern: "new HtmlString($DATA)" }
+        - { pattern: "Html.Raw($DATA)" }
+        - { pattern: "new MvcHtmlString($DATA)" }
+        # ASP.NET Core: HttpContext.Response.WriteAsync, and Content results declared text/html.
+        - { pattern: "$HCTX.Response.WriteAsync($DATA, ...)" }
+        - { pattern: "Results.Content($DATA, $HTMLCT, ...)" }
+        - { pattern: "TypedResults.Content($DATA, $HTMLCT, ...)" }
+        - { pattern: "Content($DATA, $HTMLCT, ...)" }
+        # Blazor: raw markup rendered without encoding.
+        - { pattern: "(MarkupString)$DATA" }
+        - { pattern: "new MarkupString($DATA)" }
+      sanitizers:
+        - { pattern: "HttpUtility.HtmlEncode($X)" }
+        - { pattern: "WebUtility.HtmlEncode($X)" }
+        - { pattern: "Server.HtmlEncode($X)" }
+        - { pattern: "AntiXssEncoder.HtmlEncode($X, ...)" }
+        - { pattern: "HtmlEncoder.Default.Encode($X)" }
+        # MVC HtmlHelper encoders (views: <%= Html.Encode(x) %>).
+        - { pattern: "Html.Encode($X)" }
+        - { pattern: "Html.AttributeEncode($X)" }
+  - id: cs.template-injection
+    severity: critical
+    languages: [csharp]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a server-side template (template injection)
+    fix: Never build template TEXT from user input; pass user data only as template variables.
+    constraints:
+      # Parse / Compile / TryParse are common method names: the receiver names the template library.
+      - { metavar: TT, matches: '(^|\.)Template$' }
+      - { metavar: HB, matches: '((^|\.)Handlebars$|^_?handlebars$)' }
+      - { metavar: FP, matches: '[Ff]luid' }
+      # TryParse(text, out a, out b) is a common parser API shape: only a receiver named for Fluid.
+      - { metavar: FT, matches: '[Ff]luid' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Engine.Razor.RunCompile($DATA, ...)" }
+        - { pattern: "Razor.Parse($DATA, ...)" }
+        - { pattern: "RazorEngine.Razor.Parse($DATA, ...)" }
+        # RazorLight: CompileRenderStringAsync(key, content, model).
+        - { pattern: "$E.CompileRenderStringAsync($K, $DATA, ...)" }
+        # Scriban (Parse / ParseLiquid) and DotLiquid (Parse): static Template factories.
+        - { pattern: "$TT.Parse($DATA, ...)" }
+        - { pattern: "$TT.ParseLiquid($DATA, ...)" }
+        # Handlebars.Net (static, or an instance from Handlebars.Create()).
+        - { pattern: "$HB.Compile($DATA)" }
+        # Fluid: FluidParser.Parse(text) / TryParse(text, out template, out error).
+        - { pattern: "$FP.Parse($DATA)" }
+        - { pattern: "$FT.TryParse($DATA, $TPL, $ERR)" }
+  - id: cs.ldap-injection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: User-controlled data is built into an LDAP search filter (LDAP injection)
+    fix: Escape filter values with the library's LDAP filter encoder before building the filter.
+    constraints:
+      - { metavar: S, matches: "([Ss]earcher|[Ss]earch|^ds$)" }
+      # SearchRequest / Search are common names: require an LDAP search-scope argument.
+      - { metavar: SC, matches: '(^|\.)SearchScope\.' }
+      - { metavar: NS, matches: '(^|\.)(Ldap|LDAP)[A-Za-z]*\.(Scope|SCOPE_)[A-Za-z]+$' }
+      # A project's own LDAP escaper, recognised by name (EscapeLdapFilterValue, LdapFilterEncode...).
+      - { metavar: ESC, matches: '([Ee]scape|[Ee]ncode|[Ss]anitize)[A-Za-z]*(Ldap|LDAP)|(Ldap|LDAP)[A-Za-z]*([Ee]scape|[Ee]ncode|[Ss]anitize)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$S.Filter = $DATA" }
+        - { pattern: "new DirectorySearcher($DATA)" }
+        - { pattern: "new DirectorySearcher($E, $DATA, ...)" }
+        # System.DirectoryServices.Protocols.
+        - { pattern: "new SearchRequest($DN, $DATA, $SC, ...)" }
+        # Novell.Directory.Ldap: Search(base, scope, filter, attrs, typesOnly).
+        - { pattern: "$C.Search($DN, $NS, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "$ESC($X)" }
+        - { pattern: "$C.$ESC($X)" }
+  - id: cs.xpath-injection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: User-controlled data is built into an XPath expression (XPath injection)
+    fix: Use XPath variables / parameterized expressions; never concatenate user input into the expression text.
+    constraints:
+      # Evaluate is also a script engine's method (Jint / ClearScript): that is code injection.
+      # Compile is also Handlebars.Net's template compiler: that is template injection.
+      - { metavar: NAV, matches: '^(?!.*([Ee]ngine|[Ii]nterpreter|[Hh]andlebars)|_?(v8|js|jint)$)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$DOC.SelectNodes($DATA, ...)" }
+        - { pattern: "$DOC.SelectSingleNode($DATA, ...)" }
+        - { pattern: "$NAV.Evaluate($DATA, ...)" }
+        - { pattern: "$NAV.Compile($DATA)" }
+        - { pattern: "XPathExpression.Compile($DATA, ...)" }
+        # LINQ to XML XPath extension methods on XNode (XDocument / XElement).
+        - { pattern: "$X.XPathSelectElements($DATA, ...)" }
+        - { pattern: "$X.XPathSelectElement($DATA, ...)" }
+        - { pattern: "$X.XPathEvaluate($DATA, ...)" }
+  - id: cs.header-injection
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTTP response header (response splitting if the runtime does not reject CR/LF)
+    fix: Validate header values against the expected format and strip CR/LF; prefer framework APIs that encode values.
+    constraints:
+      - { metavar: N, matches: "^(?!.*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin)" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Response.AddHeader($N, $DATA)" }
+        - { pattern: "Response.AppendHeader($N, $DATA)" }
+        - { pattern: "Response.Headers.Add($N, $DATA)" }
+        - { pattern: "Response.Headers[$N] = $DATA" }
+  - id: cs.host-header-injection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: The request's Host header is used to build a link sent out-of-band (host header poisoning, e.g. password-reset links)
+    fix: Build absolute URLs from a configured base URL, never from the Host / X-Forwarded-Host header.
+    inherit-sources: false
+    constraints:
+      - { metavar: M, matches: "([Mm]ail|[Mm]essage|[Mm]sg)" }
+    taint:
+      sources:
+        - { pattern: "Request.Url.Host" }
+        - { pattern: "Request.Host" }
+        - { pattern: "Request.Headers[\"Host\"]" }
+        - { pattern: "Request.Url.Authority" }
+      sinks:
+        - { pattern: "new MailMessage($F, $T, $S, $DATA)" }
+        - { pattern: "new System.Net.Mail.MailMessage($F, $T, $S, $DATA)" }
+        - { pattern: "$M.Body = $DATA" }
+        # MailKit / MimeKit: BodyBuilder bodies (HtmlBody / TextBody are BodyBuilder-specific names).
+        - { pattern: "new BodyBuilder { ..., HtmlBody = $DATA, ... }" }
+        - { pattern: "new BodyBuilder { ..., TextBody = $DATA, ... }" }
+        - { pattern: "$BB.HtmlBody = $DATA" }
+        - { pattern: "$BB.TextBody = $DATA" }
+        # TextPart's Text is a common property name: only in a TextPart initializer.
+        - { pattern: "new TextPart(...) { ..., Text = $DATA, ... }" }
+        - { pattern: "new TextPart { ..., Text = $DATA, ... }" }
+  - id: cs.open-redirect
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: User-controlled value selects a redirect target (open redirect)
+    fix: Redirect only to relative paths or an allowlist of known hosts.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Response.Redirect($DATA, ...)" }
+        - { pattern: "Redirect($DATA)" }
+        - { pattern: "RedirectPermanent($DATA)" }
+        - { pattern: "new RedirectResult($DATA, ...)" }
+        # ASP.NET Core minimal APIs (LocalRedirect rejects non-local URLs and is not a sink).
+        - { pattern: "Results.Redirect($DATA, ...)" }
+        - { pattern: "TypedResults.Redirect($DATA, ...)" }
+        - { pattern: "$HCTX.Response.Redirect($DATA, ...)" }
+  - id: cs.cors-reflection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)
+    fix: Compare the Origin against an allowlist and emit only allowlisted values.
+    inherit-sources: false
+    constraints:
+      - { metavar: N, matches: "[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin" }
+    taint:
+      sources:
+        - { pattern: "Request.Headers[\"Origin\"]" }
+        - { pattern: "Request.Headers[\"origin\"]" }
+      sinks:
+        - { pattern: "Response.AddHeader($N, $DATA)" }
+        - { pattern: "Response.AppendHeader($N, $DATA)" }
+        - { pattern: "Response.Headers.Add($N, $DATA)" }
+        - { pattern: "Response.Headers[$N] = $DATA" }
+  - id: cs.deserialization
+    severity: critical
+    languages: [csharp]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: Untrusted data is deserialized by an object-instantiating deserializer
+    fix: Deserialize untrusted input only with data-only formats (JSON) or type-restricted safe loaders.
+    constraints:
+      - { metavar: BF, matches: "([Ff]ormatter|[Ss]erializer|^bf$)" }
+      - { metavar: XST, matches: '^(?!typeof\()(?!.*\.GetType\(\)$)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "new BinaryFormatter().Deserialize($DATA, ...)" }
+        - { pattern: "new LosFormatter().Deserialize($DATA)" }
+        - { pattern: "new ObjectStateFormatter().Deserialize($DATA)" }
+        - { pattern: "new SoapFormatter().Deserialize($DATA, ...)" }
+        - { pattern: "new NetDataContractSerializer().Deserialize($DATA)" }
+        - { pattern: "$BF.Deserialize($DATA, ...)" }
+        # XmlSerializer over a request-selected type (phase 3): the whole construction must be
+        # tainted through its Type argument; the bound object's own GetType() / typeof are not a choice.
+        - { pattern: "new XmlSerializer($XST, ...)" }
+        - { pattern: "new System.Xml.Serialization.XmlSerializer($XST, ...)" }
+  - id: cs.unsafe-reflection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: Untrusted data selects a class, method or function to invoke (unsafe reflection)
+    fix: Map user input to an allowlist of handlers; never resolve classes/methods by user-supplied name.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Type.GetType($DATA, ...)" }
+        - { pattern: "Assembly.Load($DATA, ...)" }
+        - { pattern: "Activator.CreateInstance($DATA, ...)" }
+        - { pattern: "$T.GetMethod($DATA, ...)" }
+        - { pattern: "$T.InvokeMember($DATA, ...)" }
+  - id: cs.code-injection
+    severity: critical
+    languages: [csharp]
+    cwe: CWE-94
+    owasp: "A03:2021"
+    message: Untrusted data is executed as code (code injection / sandbox escape)
+    fix: Never evaluate user input as code; sandboxes such as node:vm are not a security boundary.
+    constraints:
+      - { metavar: DT, matches: "[Tt]able" }
+      # Execute / Evaluate are common method names (Dapper's conn.Execute): only a script-engine
+      # receiver (Jint Engine, ClearScript V8ScriptEngine / JScriptEngine) by name.
+      # Anchored: a rules / search / workflow engine (_rulesEngine.Execute) is not one.
+      - { metavar: JE, matches: '^(_?(engine|jsEngine|jintEngine|scriptEngine|v8Engine|v8|js|jint)|\w*ScriptEngine|new (Jint\.)?Engine\(.*\)|new (Microsoft\.ClearScript\.)?(V8\.)?(V8|JScript|VBScript)ScriptEngine\(.*\))$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "CSharpScript.EvaluateAsync($DATA, ...)" }
+        - { pattern: "CSharpScript.RunAsync($DATA, ...)" }
+        - { pattern: "CSharpScript.Create($DATA, ...)" }
+        - { pattern: "$DT.Compute($DATA, ...)" }
+        # CodeDOM: CSharpCodeProvider / CodeDomProvider (sources are a params array).
+        - { pattern: "$CP.CompileAssemblyFromSource($O, $DATA, ...)" }
+        # Jint and ClearScript.
+        - { pattern: "$JE.Execute($DATA, ...)" }
+        - { pattern: "$JE.Evaluate($DATA, ...)" }
+  - id: cs.regex-injection
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a regular expression (ReDoS / regex injection)
+    fix: Escape user input before embedding it in a pattern (Pattern.quote / re.escape / QuoteMeta).
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "new Regex($DATA, ...)" }
+        - { pattern: "Regex.IsMatch($I, $DATA, ...)" }
+        - { pattern: "Regex.Match($I, $DATA, ...)" }
+        - { pattern: "Regex.Replace($I, $DATA, ...)" }
+        - { pattern: "System.Text.RegularExpressions.Regex.IsMatch($I, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "Regex.Escape($X)" }
+  - id: cs.format-string
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: User-controlled data is used as a format string
+    fix: Use a constant format string and pass user data only as arguments.
+    constraints:
+      # The IFormatProvider-first AppendFormat overload.
+      - { metavar: IFP, matches: '(CultureInfo|[Cc]ulture$|[Pp]rovider$|FormatInfo)' }
+      # TextWriter receivers by name (a BinaryWriter / Stream is not one).
+      - { metavar: TW, matches: '^(Console\.(Out|Error)|_?([Tt]ext|[Ss]tring|[Ss]tream)?[Ww]riter|_?(tw|sw|output))$' }
+      # Write(buffer, offset, count) is the char[] / byte[] overload, not a format.
+      - { metavar: FA, matches: '^(?!(0|offset|index|idx|start|pos)$)' }
+      # ... and a char[] first argument (a buffer-named variable, .ToCharArray()) is that overload too.
+      - { metavar: DATA, matches: '^(?!\w*([Bb]uf(fer)?|[Cc]hars|[Cc]har[A-Z]\w*|[Bb]uffer\w*)$)(?!.*\.ToCharArray\(\)$)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "String.Format($DATA, ...)" }
+        - { pattern: "string.Format($DATA, ...)" }
+        # StringBuilder.AppendFormat(format, args) / AppendFormat(provider, format, args).
+        - { pattern: "$SB.AppendFormat($IFP, $DATA, $FA, ...)" }
+        - { pattern: "$SB.AppendFormat($DATA, $FA, ...)" }
+        # TextWriter format overloads (Console, TextWriter, StreamWriter, StringWriter).
+        - { pattern: "Console.WriteLine($DATA, $FA, ...)" }
+        - { pattern: "Console.Write($DATA, $FA, ...)" }
+        - { pattern: "$TW.WriteLine($DATA, $FA, ...)" }
+        - { pattern: "$TW.Write($DATA, $FA, ...)" }
+  - id: cs.sensitive-log
+    severity: low
+    languages: [csharp]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, SSN, card number) is written to a log (privacy violation)"
+    fix: Never log passwords, tokens or secrets; log only non-sensitive identifiers.
+    inherit-sources: false
+    constraints:
+      - { metavar: L, matches: "[Ll]og" }
+      # NLog Logger / log4net ILog fields: log, _log, Log, logger, _logger, s_logger, classLogger,
+      # an inline LogManager.GetLogger(...) / GetCurrentClassLogger(). Not any *Log name
+      # (fix pass): changeLog / auditLog are domain objects as often as loggers.
+      - { metavar: NL, matches: '^(_?[Ll]og|_?[Ll]ogger|s_[Ll]og(ger)?|m_[Ll]og(ger)?|_?[a-z]\w*Logger|(\w+\.)*LogManager\.Get(CurrentClass)?Logger\(.*\))$' }
+      - { metavar: NLF, matches: '^(Debug|Info|Warn|Error|Fatal)Format$' }
+    taint:
+      # A secret field taints its object, not the object's other fields (Plan 13).
+      field-reads-clean: true
+      sources:
+        - { pattern: "Request.Form[\"password\"]" }
+        - { pattern: "Request.QueryString[\"password\"]" }
+        - { pattern: "Request.Form[\"passwd\"]" }
+        - { pattern: "Request.QueryString[\"passwd\"]" }
+        - { pattern: "Request.Form[\"pwd\"]" }
+        - { pattern: "Request.QueryString[\"pwd\"]" }
+        - { pattern: "Request.Form[\"pass\"]" }
+        - { pattern: "Request.QueryString[\"pass\"]" }
+        - { pattern: "Request.Form[\"secret\"]" }
+        - { pattern: "Request.QueryString[\"secret\"]" }
+        - { pattern: "Request.Form[\"token\"]" }
+        - { pattern: "Request.QueryString[\"token\"]" }
+        - { pattern: "Request.Form[\"apiKey\"]" }
+        - { pattern: "Request.QueryString[\"apiKey\"]" }
+        - { pattern: "Request.Form[\"api_key\"]" }
+        - { pattern: "Request.QueryString[\"api_key\"]" }
+        - { pattern: "Request.Form[\"creditCard\"]" }
+        - { pattern: "Request.QueryString[\"creditCard\"]" }
+        - { pattern: "Request.Form[\"ssn\"]" }
+        - { pattern: "Request.QueryString[\"ssn\"]" }
+        - { pattern: "Request.Form[\"cvv\"]" }
+        - { pattern: "Request.QueryString[\"cvv\"]" }
+        # Plan 12: property / getter reads NAMED like a secret or personal identifier (heuristic).
+        - { pattern: '$X.Password' }
+        - { pattern: '$X.PasswordHash' }
+        - { pattern: '$X.Ssn' }
+        - { pattern: '$X.SSN' }
+        - { pattern: '$X.CardNumber' }
+        - { pattern: '$X.Cvv' }
+        - { pattern: '$X.Pin' }
+        - { pattern: '$X.Token' }
+        - { pattern: '$X.Secret' }
+        - { pattern: '$X.ApiKey' }
+      sinks:
+        - { pattern: "$L.LogInformation(...)" }
+        - { pattern: "$L.LogDebug(...)" }
+        - { pattern: "$L.LogWarning(...)" }
+        - { pattern: "$L.LogError(...)" }
+        - { pattern: "$L.LogTrace(...)" }
+        - { pattern: "Console.WriteLine(...)" }
+        - { pattern: "Debug.WriteLine(...)" }
+        - { pattern: '$L.Log($LV, ...)' }
+        - { pattern: '$L.Information(...)' }
+        - { pattern: '$L.Debug(...)' }
+        - { pattern: '$L.Warning(...)' }
+        - { pattern: '$L.Error(...)' }
+        - { pattern: '$L.Verbose(...)' }
+        - { pattern: '$L.Fatal(...)' }
+        - { pattern: '$L.LogCritical(...)' }
+        # NLog Info / Warn / Trace and log4net Info / Warn / *Format (phase 3): common method
+        # names, so their own receiver constraint (anchored logger names), not $L's substring.
+        - { pattern: '$NL.Info(...)' }
+        - { pattern: '$NL.Warn(...)' }
+        - { pattern: '$NL.Trace(...)' }
+        - { pattern: '$NL.$NLF(...)' }
+      sanitizers:
+        # Masked / redacted / hashed before logging.
+        - { pattern: 'Mask($X)' }
+        - { pattern: '$M.Mask($X)' }
+        - { pattern: 'Redact($X)' }
+        - { pattern: '$M.Redact($X)' }
+        - { pattern: 'BCrypt.Net.BCrypt.HashPassword(...)' }
+        - { pattern: '$H.HashPassword(...)' }
+  - id: cs.stacktrace-exposure
+    severity: low
+    languages: [csharp]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: An exception's stack trace / error detail is sent back to the client
+    fix: Log the detail server-side and return a generic error message.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$EX.StackTrace" }
+        # Exception.ToString() carries the stack trace. ToString() is universal and source
+        # clauses take no constraints / context operators: only the conventional exception names.
+        - { pattern: "ex.ToString()" }
+        - { pattern: "exception.ToString()" }
+        - { pattern: "exc.ToString()" }
+      sinks:
+        - { pattern: "Response.Write($DATA)" }
+        - { pattern: "Content($DATA, ...)" }
+        - { pattern: "Ok($DATA)" }
+        - { pattern: "BadRequest($DATA)" }
+        # ProblemDetails results: detail is the first parameter (positional or named).
+        - { pattern: "Problem($DATA, ...)" }
+        - { pattern: "Problem(..., detail: $DATA, ...)" }
+        - { pattern: "Results.Problem($DATA, ...)" }
+        - { pattern: "Results.Problem(..., detail: $DATA, ...)" }
+        - { pattern: "TypedResults.Problem($DATA, ...)" }
+        - { pattern: "TypedResults.Problem(..., detail: $DATA, ...)" }
+  - id: cs.weak-cipher
+    severity: high
+    languages: [csharp]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher / mode (DES, 3DES, RC2, ECB)"
+    fix: "Use AesGcm (or Aes with an authenticated construction); never ECB."
+    pattern-either:
+      - { pattern: "$C.Create(...)" }
+      - { pattern: "new $P(...)" }
+      - { pattern: "$A.Mode = CipherMode.ECB" }
+      # Phase 4: BouncyCastle lightweight engines and a literal ECB / weak-algorithm transformation.
+      - { pattern: "new $BCE()" }
+      - { pattern: "CipherUtilities.GetCipher($BCT)" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)(DES|TripleDES|RC2)$' }
+      - { metavar: P, matches: '(^|\.)(DES|TripleDES|RC2)CryptoServiceProvider$' }
+      - { metavar: BCE, matches: '(^|\.)(DesEngine|DesEdeEngine|RC2Engine|RC4Engine)$' }
+      - { metavar: BCT, matches: '^"([^"/]*/ECB(/[^"]*)?|(DES|DESede|DESEDE|TripleDES|RC2|RC4|ARC4)(/[^"]*)?)"$' }
+  - id: cs.static-iv
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector is a constant (literal bytes or zero-filled array)"
+    fix: "Call GenerateIV() (or RandomNumberGenerator.GetBytes) per message and send the IV alongside the ciphertext."
+    pattern-either:
+      - { pattern: "$A.IV = $IV" }
+      - { pattern: "$A.CreateEncryptor($K, $IV)" }
+      - { pattern: "$A.CreateDecryptor($K, $IV)" }
+      # Phase 4: BouncyCastle key + IV parameters.
+      - { pattern: "new $PIV($K, $IV)" }
+    constraints:
+      - { metavar: IV, matches: '^(Encoding\.[A-Za-z0-9]+\.GetBytes\(\s*"|new\s+byte\s*\[)' }
+      - { metavar: PIV, matches: '(^|\.)ParametersWithIV$' }
+  - id: cs.hardcoded-crypto-key
+    severity: high
+    languages: [csharp]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key material is hard-coded in source"
+    fix: "Load keys from Key Vault, the Data Protection API or a secret manager; never embed them in code."
+    pattern-either:
+      - { pattern: "$A.Key = $KEY" }
+      - { pattern: "$A.CreateEncryptor($KEY, $IV)" }
+      - { pattern: "$A.CreateDecryptor($KEY, $IV)" }
+      - { pattern: "new $H($KEY)" }
+    constraints:
+      # Phase 4: SymmetricSecurityKey (JWT signing key).
+      - { metavar: H, matches: '^(HMAC(SHA(1|256|384|512)|MD5)|AesGcm|AesCcm|ChaCha20Poly1305|(Microsoft\.IdentityModel\.Tokens\.)?SymmetricSecurityKey)$' }
+      # An empty literal ("") is not key material.
+      - { metavar: KEY, matches: '^(Encoding\.[A-Za-z0-9]+\.GetBytes\(\s*"(?!")|new\s+byte\s*\[\s*\]\s*\{|Convert\.FromBase64String\(\s*"(?!"))' }
+  - id: cs.insecure-random
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator produces a security-sensitive value (token, secret, key, session, OTP)"
+    fix: "Use RandomNumberGenerator for security-sensitive values."
+    pattern-either:
+      - { pattern: "new Random(...)" }
+      - { pattern: "Random.Shared" }
+    in-function: '([Tt]oken|TOKEN|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|([Oo]tp|OTP)([A-Z_0-9]|$)|[Ss]ession_?([Ii]d|ID|[Tt]oken|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Tt]oken|[Cc]ode|[Pp]ass|[Ll]ink|[Kk]ey)|[Cc]aptcha|[Vv]erif(y|ication)_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)'
+  - id: cs.cert-validation-disabled
+    severity: high
+    languages: [csharp]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or hostname validation is disabled: any man-in-the-middle is accepted"
+    fix: "Keep validation on; to trust a private CA, add it to the trust store / CA bundle instead."
+    pattern-either:
+      - { pattern: "$X.ServerCertificateValidationCallback = $CB" }
+      - { pattern: "$X.ServerCertificateCustomValidationCallback = $CB" }
+      - { pattern: "$X.RemoteCertificateValidationCallback = $CB" }
+    constraints:
+      - { metavar: CB, matches: '^((\([^)]*\)|\w+)\s*=>\s*(true|\{\s*return\s+true\s*;\s*\})|delegate\s*(\([^)]*\))?\s*\{\s*return\s+true\s*;\s*\}|(HttpClientHandler\.)?DangerousAcceptAnyServerCertificateValidator)$' }
+  - id: cs.weak-tls-version
+    severity: high
+    languages: [csharp]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Obsolete SSL/TLS protocol version (SSLv2/v3, TLS 1.0/1.1) is enabled"
+    fix: "Require TLS 1.2 or newer."
+    pattern-either:
+      - { pattern: "SecurityProtocolType.$V" }
+      - { pattern: "SslProtocols.$S" }
+    constraints:
+      - { metavar: V, matches: '^(Ssl3|Tls|Tls11)$' }
+      - { metavar: S, matches: '^(Ssl2|Ssl3|Tls|Tls11)$' }
+  - id: cs.cleartext-http
+    severity: low
+    languages: [csharp]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Request to a literal cleartext http:// URL (not loopback): traffic can be read or altered in transit"
+    fix: "Use https:// (and keep certificate validation on)."
+    pattern-either:
+      - { pattern: "$WC.DownloadString($URL)" }
+      - { pattern: "$WC.DownloadData($URL)" }
+      - { pattern: "$HC.GetStringAsync($URL)" }
+      - { pattern: "$HC.GetAsync($URL, ...)" }
+      - { pattern: "$HC.PostAsync($URL, ...)" }
+      - { pattern: "WebRequest.Create($URL)" }
+    constraints:
+      # Not loopback, and not the link-local cloud metadata endpoint (AWS / Azure,
+      # GCP) or the Android emulator's host alias 10.0.2.2: plain http by design.
+      - { metavar: URL, matches: '^[@bB]?["''`]http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"''`]|$))' }
+  - id: cs.grpc-insecure
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server without transport security (plaintext)"
+    fix: "Use TLS channel/server credentials (and mTLS between services)."
+    pattern-either:
+      - { pattern: "ChannelCredentials.Insecure" }
+      - { pattern: "$NS.ChannelCredentials.Insecure" }
+      # Phase 4: Grpc.Net.Client channel to a literal cleartext http:// address (not loopback).
+      - { pattern: "GrpcChannel.ForAddress($GA, ...)" }
+      - { pattern: "Grpc.Net.Client.GrpcChannel.ForAddress($GA, ...)" }
+    constraints:
+      - { metavar: GA, matches: '^[@]?"http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])([:/"]|$))' }
+  - id: cs.insecure-cookie
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is created without HttpOnly or Secure (explicitly off, or left at an insecure default)"
+    fix: "Set Secure and HttpOnly (and SameSite) on session and auth cookies."
+    # A global cookie policy forcing HttpOnly overrides every appended cookie (final review I5).
+    unless-project-contains:
+      - 'HttpOnlyPolicy.Always'
+    pattern-either:
+      - { pattern: "new CookieOptions { ..., Secure = false, ... }" }
+      - { pattern: "new CookieOptions { ..., HttpOnly = false, ... }" }
+      - { pattern: "$C.Secure = false" }
+      # The antiforgery (double-submit XSRF) cookie must be script-readable: not a session credential.
+      - { pattern: "$C.HttpOnly = false", pattern-not-inside: ["$S.AddAntiforgery(...)"] }
+      # Plan 12: flag NOT set at all (the framework default is not HttpOnly).
+      - { pattern: '$R.Cookies.Append($N, $V)' }
+      # A deletion (Cookies.Delete) creates no credential (final review I5).
+      - { pattern: 'new CookieOptions { ... }', pattern-not: 'new CookieOptions { ..., HttpOnly = $H, ... }', pattern-not-inside: ['$R.Cookies.Delete(...)'] }
+      - { pattern: 'new CookieOptions()', function-not-contains: ['$O.HttpOnly = $H'] }
+  - id: cs.cors-permissive
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin (wildcard or reflected), possibly with credentials"
+    fix: "Allow-list the exact origins that may call the API; never combine a wildcard/reflected origin with credentials."
+    pattern-either:
+      - { pattern: "$P.SetIsOriginAllowed($A => true)" }
+      - { pattern: "$P.WithOrigins(\"*\")" }
+      - { pattern: "$P.AllowAnyOrigin().AllowCredentials()" }
+      - { pattern: "$R.Headers.Add($HN, $HV)" }
+      - { pattern: "$R.AddHeader($HN, $HV)" }
+      - { pattern: "$R.AppendHeader($HN, $HV)" }
+      # ASP.NET Web API (System.Web.Http.Cors): origins "*" is the first of three arguments
+      # (ASP.NET Core's one-argument [EnableCors("name")] names a policy instead).
+      - { pattern: 'new EnableCorsAttribute("*", $CH, $CM, ...)' }
+      - { pattern: 'new EnableCorsAttribute(origins: "*", ...)' }
+      - { pattern: 'new EnableCorsAttribute("*", $CH, $CM, ...) { ... }' }
+      - { pattern: 'new EnableCorsAttribute(origins: "*", ...) { ... }' }
+      # An ellipsis inside an attribute argument list is only whole-list (`(...)`): the
+      # three- and four-argument forms are written out.
+      - { pattern: '[EnableCors("*", $CH, $CM)]' }
+      - { pattern: '[EnableCors("*", $CH, $CM, $CX)]' }
+      - { pattern: '[EnableCors("*", $CH, $CM, SupportsCredentials = $CX)]' }
+      - { pattern: '[EnableCors(origins: "*", headers: $CH, methods: $CM)]' }
+      - { pattern: '[EnableCors(origins: "*", headers: $CH, methods: $CM, $CX)]' }
+      - { pattern: '[EnableCors(origins: "*", headers: $CH, methods: $CM, SupportsCredentials = $CX)]' }
+    constraints:
+      - { metavar: HN, matches: '^"[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin"$' }
+      - { metavar: HV, matches: '^"\*"$' }
+  - id: cs.csrf-disabled
+    severity: high
+    languages: [csharp]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "CSRF protection is disabled"
+    fix: "Keep CSRF protection on for state-changing, cookie-authenticated endpoints."
+    pattern-either:
+      - { pattern: 'new IgnoreAntiforgeryTokenAttribute(...)' }
+      - { pattern: '[IgnoreAntiforgeryToken]' }
+      - { pattern: '[IgnoreAntiforgeryToken(...)]' }
+      # ASP.NET Core 8 minimal APIs: an endpoint opting out of antiforgery validation.
+      - { pattern: '$EP.DisableAntiforgery()' }
+  - id: cs.debug-enabled
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug mode / detailed error pages are enabled"
+    fix: "Disable debug mode and detailed error output in production (drive it from environment config)."
+    pattern: "$APP.UseDeveloperExceptionPage(...)"
+    # The development-only form is fine (braced or not).
+    pattern-not-inside:
+      - "if ($E.IsDevelopment()) { ...; }"
+      - "if ($E.IsDevelopment()) $S;"
+  - id: cs.autoescape-disabled
+    severity: low
+    languages: [csharp]
+    cwe: CWE-116
+    owasp: "A03:2021"
+    message: "Output auto-escaping is disabled or bypassed for non-constant content"
+    fix: "Keep auto-escaping on; sanitize (e.g. DOMPurify / bleach) any HTML that must be rendered raw."
+    pattern-either:
+      - { pattern: "new $T($X)" }
+      - { pattern: "MvcHtmlString.Create($X)" }
+    constraints:
+      - { metavar: T, matches: '(^|\.)(HtmlString|MvcHtmlString)$' }
+      - { metavar: X, is-not-literal: true }
+  - id: cs.jwt-unverified
+    severity: high
+    languages: [csharp]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (unsigned 'none' algorithm, unverified parse, or validation switched off)"
+    fix: "Verify the signature with a pinned algorithm and enforce expiry; never accept 'none'."
+    pattern-either:
+      - { pattern: "new TokenValidationParameters { ..., ValidateIssuerSigningKey = false, ... }" }
+      - { pattern: "new TokenValidationParameters { ..., ValidateLifetime = false, ... }" }
+      - { pattern: "new TokenValidationParameters { ..., RequireSignedTokens = false, ... }" }
+      - { pattern: "new TokenValidationParameters { ..., RequireExpirationTime = false, ... }" }
+      - { pattern: "$P.$K = false" }
+      # Phase 4: token read (claims decoded) without validating it anywhere in the function.
+      # Not when the token was already validated by the platform: an [Authorize]
+      # controller or AddJwtBearer middleware in the file, or a token obtained from
+      # the authentication handler (HttpContext.GetTokenAsync). Limit: [Authorize]
+      # / AddJwtBearer in another file of the project is not seen.
+      - pattern: "$JH.ReadJwtToken($JT)"
+        function-not-contains: ["$VH.ValidateToken(...)", "$VH.ValidateTokenAsync(...)", "$HX.GetTokenAsync(...)"]
+        file-not-contains: ["[Authorize]", "[Authorize(...)]", "$AB.AddJwtBearer(...)"]
+      - pattern: "$JH.ReadJsonWebToken($JT)"
+        function-not-contains: ["$VH.ValidateToken(...)", "$VH.ValidateTokenAsync(...)", "$HX.GetTokenAsync(...)"]
+        file-not-contains: ["[Authorize]", "[Authorize(...)]", "$AB.AddJwtBearer(...)"]
+      - pattern: "new JwtSecurityTokenHandler().ReadToken($JT)"
+        function-not-contains: ["$VH.ValidateToken(...)", "$VH.ValidateTokenAsync(...)", "$HX.GetTokenAsync(...)"]
+        file-not-contains: ["[Authorize]", "[Authorize(...)]", "$AB.AddJwtBearer(...)"]
+      # Phase 4: JWT.Net decoding with signature verification switched off.
+      - { pattern: "$JB.DoNotVerifySignature()" }
+      - { pattern: "$JD.Decode(..., verify: false)" }
+    constraints:
+      - { metavar: K, matches: '^(ValidateIssuerSigningKey|ValidateLifetime|RequireSignedTokens|RequireExpirationTime)$' }
+  - id: cs.xxe-enabled
+    severity: high
+    languages: [csharp]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: "XML parser is configured to resolve external entities / DTDs (XXE)"
+    fix: "Disallow DOCTYPE declarations and external entities (disallow-doctype-decl=true, DtdProcessing.Prohibit, resolve_entities=False)."
+    pattern-either:
+      - { pattern: "DtdProcessing.Parse" }
+      - { pattern: "new XmlUrlResolver()" }
+      - { pattern: "$S.ProhibitDtd = false" }
+      - { pattern: "new XmlReaderSettings { ..., ProhibitDtd = false, ... }" }
+      # XmlTextReader parses DTDs by default (and, before .NET Framework 4.5.2, resolves external
+      # entities): reported unless the method prohibits / ignores DTDs or clears the resolver (phase 3).
+      # Heuristic (fix pass note): the target framework is not known, so a reader on .NET
+      # Core / 4.5.2+ (no external entity resolution by default) is still reported, and
+      # hardening applied in another method (a factory) is not seen.
+      - pattern: "new XmlTextReader(...)"
+        function-not-contains:
+          - "DtdProcessing.Prohibit"
+          - "DtdProcessing.Ignore"
+          - "$R.XmlResolver = null"
+          - "XmlResolver = null"
+          - "$R.ProhibitDtd = true"
+  - id: cs.polymorphic-json
+    severity: high
+    languages: [csharp]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "Polymorphic (type-name) JSON deserialization is enabled: the payload chooses the class to instantiate"
+    fix: "Disable default typing / TypeNameHandling; bind to concrete types or use an allow-list type validator."
+    pattern-either:
+      - { pattern: "TypeNameHandling.$V" }
+      - { pattern: "$NS.TypeNameHandling.$V" }
+      - { pattern: "new SimpleTypeResolver()" }
+    constraints:
+      - { metavar: V, matches: '^(All|Auto|Objects|Arrays)$' }
+  - id: cs.insecure-tempfile
+    severity: low
+    languages: [csharp]
+    cwe: CWE-377
+    owasp: "A01:2021"
+    message: "Temporary file with a predictable name or shared location (race / symlink attack)"
+    fix: "Create temp files atomically in a private directory (mkstemp, Files.createTempFile, os.CreateTemp, mkdtemp)."
+    pattern: "Path.GetTempFileName()"
+  - id: cs.hardcoded-credential
+    severity: high
+    languages: [csharp]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from a secret manager or the environment; rotate the exposed value."
+    pattern-either:
+      - { pattern: "string $N = $V;" }
+      - { pattern: "const string $N = $V;" }
+      - { pattern: "private string $N = $V;" }
+      - { pattern: "public string $N = $V;" }
+      - { pattern: "private const string $N = $V;" }
+      - { pattern: "public const string $N = $V;" }
+      - { pattern: "internal const string $N = $V;" }
+      - { pattern: "private static string $N = $V;" }
+      - { pattern: "public static string $N = $V;" }
+      - { pattern: "private readonly string $N = $V;" }
+      - { pattern: "private static readonly string $N = $V;" }
+      - { pattern: "public static readonly string $N = $V;" }
+      - { pattern: "static readonly string $N = $V;" }
+      - { pattern: "var $N = $V;" }
+      - { pattern: "$O.$N = $V" }
+      - { pattern: "new $T { ..., $N = $V, ... }" }
+      # Phase 4: a literal connection string carrying a password.
+      - { pattern: "new $SC($CS)" }
+      - { pattern: "$DB.$USE($CS, ...)" }
+    constraints:
+      - { metavar: SC, matches: '(^|\.)(SqlConnection|NpgsqlConnection|MySqlConnection|OracleConnection|SqlConnectionStringBuilder)$' }
+      - { metavar: USE, matches: '^(UseSqlServer|UseNpgsql|UseMySql|UseMySQL|UseOracle)$' }
+      - { metavar: CS, matches: '^@?"([^"]*;)?\s*([Pp]ass[Ww]ord|PASSWORD|[Pp]wd|PWD)\s*=\s*(?![{<%$*]|\.\.\.|[Yy]our|YOUR|([Pp]assword|PASSWORD|[Cc]hange_?[Mm]e|CHANGEME|xxx+|XXX+)[;"])[^;"\s]{4,}' }
+      - { metavar: N, matches: '^["''`]?([A-Za-z0-9_$]*[_a-z0-9])?([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Pp]wd|PWD|[Ss]ecret|SECRET|[Ss]ecret_?[Kk]ey|SECRET_?KEY|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Kk]ey|ACCESS_?KEY|[Pp]rivate_?[Kk]ey|PRIVATE_?KEY)["''`]?$|^["''`]?[A-Za-z0-9_$]*[_a-z0-9]([Tt]oken|TOKEN)["''`]?$' }
+      # Not a placeholder (iac.secret-in-config / rb.hardcoded-credential shape:
+      # a ${...} / $VAR / {{...}} / %VAR% / <...> reference, ENC(...), vault:,
+      # changeme, password* / secret*, your_..., example..., xxx / *** runs,
+      # "not supplied / provided / set", true / false / null / none).
+      - { metavar: V, matches: '^[@bBrRuU]?["''`](?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|%\{.*\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|[Nn]ot[_-]?([Ss]upplied|[Pp]rovided|[Ss]et)|NOT[_-]?(SUPPLIED|PROVIDED|SET)|true|false|null|none)["''`]$)(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+  - id: cs.plaintext-password-compare
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared in plaintext (stored or compared without a password hash)"
+    fix: "Store a slow salted hash (bcrypt/argon2/scrypt/PBKDF2) and compare with the library's verify function."
+    pattern-either:
+      - { pattern: "$U.$P == $X" }
+      - { pattern: "$X == $U.$P" }
+      - { pattern: "$U.$P.Equals($X)" }
+      - { pattern: "string.Equals($U.$P, $X, ...)" }
+    constraints:
+      - { metavar: P, matches: '^["'']?([Pp]ass(word|wd)?|PASSWORD|[Pp]wd)["'']?$' }
+      - { metavar: X, matches: '^(?!["''`]{2}$)(?!(null|NULL|undefined|None|nil|nullptr)$)(?!.*([Hh]ash|[Dd]igest|md5|MD5|sha|SHA|[Bb]crypt|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|cpassword|[Pp]assword2|[Nn]ew[Pp]assword|[Oo]ld[Pp]assword))' }
+      - { metavar: U, matches: '^(?!(req|request|ctx\.request|params|form|\$_(POST|GET|REQUEST|COOKIE)|\$request|\$req)\b)' }
+  - id: cs.mass-assignment
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: "Whole request object is bound to a model (mass assignment)"
+    fix: "Bind an explicit allow-list of fields (DTO, fillable/only, fields list)."
+    # No include list: every posted property is bound.
+    pattern-either:
+      - { pattern: "TryUpdateModelAsync($M)" }
+      - { pattern: "TryUpdateModelAsync<$T>($M)" }
+      - { pattern: "TryUpdateModel($M)" }
+      - { pattern: "UpdateModel($M)" }
+      # EF Core: every property of the posted object is copied onto the tracked entity (phase 3).
+      # A DTO / input model copies only its own properties; database / original values are
+      # concurrency resolution, not request data. Fix pass: only in a state-changing
+      # action ([HttpPost] / [HttpPut] / [HttpPatch]); the repository / service update
+      # idiom copies an entity the caller already holds. A Razor PageModel OnPost
+      # handler (no attribute) is not recognised.
+      - pattern: "$EN.CurrentValues.SetValues($SV)"
+        function-contains: ["[HttpPost]", "[HttpPost(...)]", "[HttpPut]", "[HttpPut(...)]", "[HttpPatch]", "[HttpPatch(...)]"]
+    constraints:
+      - { metavar: SV, matches: '^(?!.*([Dd]to|DTO|[Vv]iew[Mm]odel|[Ii]nput\w*|[Cc]ommand|[Vv]alues|[Vv]alues\(\)|[Oo]riginal\w*|[Dd]atabase\w*)$)' }
+  - id: cs.role-from-request
+    severity: high
+    languages: [csharp]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (role / admin / permissions) is set from request data"
+    fix: "Derive roles and privileges server-side from the authenticated principal and policy, never from the request."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$O.$F = $DATA" }
+        # Phase 5: ASP.NET Core Identity — the role granted, or a role claim, taken from the request.
+        # AddToRole(s)Async / ClaimTypes.Role are Identity's own names (no receiver constraint needed).
+        - { pattern: "$UM.AddToRoleAsync($U, $DATA)" }
+        - { pattern: "$UM.AddToRolesAsync($U, $DATA)" }
+        - { pattern: "new Claim(ClaimTypes.Role, $DATA)" }
+        - { pattern: "new Claim(ClaimTypes.Role, $DATA, ...)" }
+    constraints:
+      - { metavar: F, matches: '^([Ii]s_?[Aa]dmin|IS_ADMIN|[Aa]dmin|[Rr]oles?|[Pp]ermissions?|[Ii]s_?[Ss]taff|[Ii]s_?[Ss]uperuser|[Aa]uthorities|[Uu]ser_?[Rr]ole|[Aa]ccess_?[Ll]evel|[Pp]rivileges?)$' }
+  - id: cs.unsafe-memory
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-787
+    owasp: "A04:2021"
+    message: "Memory is read, written or allocated with an unchecked (request-controlled or pointer-arithmetic) size"
+    fix: "Bounds-check sizes and offsets; prefer safe, zero-initialised APIs."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "Marshal.Copy($S, $D, $I, $DATA)" }
+        - { pattern: "stackalloc byte[$DATA]" }
+        - { pattern: "stackalloc char[$DATA]" }
+        - { pattern: "Buffer.MemoryCopy($S, $D, $L, $DATA)" }
+        # Phase 5: System.Runtime.CompilerServices.Unsafe — no bounds checks at all.
+        - { pattern: "Unsafe.CopyBlock($D, $S, $DATA)" }
+        - { pattern: "Unsafe.CopyBlockUnaligned($D, $S, $DATA)" }
+        - { pattern: "Unsafe.InitBlock($D, $V, $DATA)" }
+        - { pattern: "Unsafe.InitBlockUnaligned($D, $V, $DATA)" }
+        - { pattern: "Unsafe.Add($R, $DATA)" }
+        - { pattern: "Unsafe.Add<$T>($R, $DATA)" }
+        - { pattern: "Unsafe.Subtract($R, $DATA)" }
+        - { pattern: "Unsafe.AddByteOffset($R, $DATA)" }
+  - id: cs.redos
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS)"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier / RE2), and bound input length."
+    pattern-either:
+      - { pattern: "new Regex($RE, ...)" }
+      - { pattern: "Regex.IsMatch($I, $RE, ...)" }
+      - { pattern: "Regex.Match($I, $RE, ...)" }
+      - { pattern: "Regex.Matches($I, $RE, ...)" }
+      - { pattern: "Regex.Replace($I, $RE, ...)" }
+      - { pattern: "Regex.Split($I, $RE, ...)" }
+    constraints:
+      - { metavar: RE, matches: '^[@rRbBuU]*(["''`])(?:\\.|(?!\1).)*\1$' }
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      - { metavar: RX, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks: the author already guarded it.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RX, matches: '^(?!.*[*+?}]\+)' }
+  - id: cs.route-missing-authz
+    severity: medium
+    languages: [csharp]
+    # Controller routes: meaningless on Razor / Web Forms view code.
+    views: false
+    cwe: CWE-862
+    owasp: "A01:2021"
+    message: "State-changing route has no authentication / authorization guard (heuristic: guard names on the route)"
+    fix: "Require an authenticated, authorized principal on the route (middleware, @PreAuthorize, [Authorize], login_required), or install it globally."
+    group:
+      by: project
+      title: "No global authorization guard: state-changing routes have none of their own"
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: '(^|/)(login|logout|log-in|signin|sign-in|signup|sign-up|register|forgot|reset|password|health|public|webhook|callback|oauth|static|assets|favicon|ping|status|metrics|csrf|captcha|verify|confirm|activate|subscribe|contact|feedback|search)|^/?$'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    unless-project-contains:
+      - '$O.Filters.Add(new AuthorizeFilter(...))'
+      # ASP.NET MVC 5: GlobalFilters / FilterConfig registration of [Authorize].
+      - '$F.Add(new AuthorizeAttribute(...))'
+      - '$A.MapControllers().RequireAuthorization(...)'
+      - '$O.FallbackPolicy = $P'
+  - id: cs.route-unauthenticated
+    severity: low
+    languages: [csharp]
+    # Controller routes: meaningless on Razor / Web Forms view code.
+    views: false
+    cwe: CWE-306
+    owasp: "A07:2021"
+    message: "Sensitive-looking route (admin/account/profile...) is reachable without an authentication guard (heuristic)"
+    fix: "Guard the route with the framework's authentication middleware / annotation."
+    group:
+      by: project
+      title: "No global authentication: sensitive routes are reachable anonymously"
+    route:
+      methods: [GET]
+      path-matches: 'admin|account|settings|profile|internal|dashboard|manage|(^|/)users?(/|$)'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    unless-project-contains:
+      - '$O.Filters.Add(new AuthorizeFilter(...))'
+      # ASP.NET MVC 5: GlobalFilters / FilterConfig registration of [Authorize].
+      - '$F.Add(new AuthorizeAttribute(...))'
+      - '$A.MapControllers().RequireAuthorization(...)'
+      - '$O.FallbackPolicy = $P'
+  - id: cs.rate-limit-missing
+    severity: low
+    languages: [csharp]
+    # Controller routes: meaningless on Razor / Web Forms view code.
+    views: false
+    cwe: CWE-307
+    owasp: "A07:2021"
+    message: "Authentication route (login / reset / OTP) has no rate limit (heuristic: guard names and global limiters)"
+    fix: "Rate-limit and lock out repeated attempts on authentication routes."
+    group:
+      by: project
+      title: "No global rate limiter: authentication routes are unthrottled"
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|reset|forgot|otp|2fa|mfa|two-factor|verify-?account|recover'
+      requires-guard: 'rate|limit|throttle|slow_?down|brute'
+    unless-project-contains:
+      - '$S.AddRateLimiter(...)'
+      - '$A.UseRateLimiter(...)'
+  - id: cs.idor-candidate
+    severity: medium
+    languages: [csharp]
+    # Controller routes: meaningless on Razor / Web Forms view code.
+    views: false
+    cwe: CWE-639
+    owasp: "A01:2021"
+    message: "Route loads a record by a client-supplied id with no ownership / tenant check in the handler (IDOR candidate, heuristic)"
+    fix: "Scope the lookup to the current principal (owner / tenant filter) or authorize access to the loaded object."
+    group:
+      by: file
+      title: "Records loaded by client-supplied id without an ownership check"
+    route:
+      handler-contains:
+        - '$DB.$SET.Find($ID)'
+        - '$DB.$SET.FindAsync($ID)'
+        # Plan 12: write-by-id (delete / update a record chosen by the client).
+        - '$DB.$SET.Remove($DB.$SET.Find($ID))'
+        - '$REPO.GetByIdAsync($ID)'
+        - '$REPO.GetById($ID)'
+        - '$REPO.DeleteAsync($ID)'
+        - '$REPO.Delete($ID)'
+        # Phase 5: Dapper single-row lookup keyed by an id parameter (constraints below).
+        - '$DPC.$DPM<$DPT>($DPSQL, $DPARGS)'
+      handler-not-contains:
+        - 'User.Identity'
+        - 'User.FindFirst(...)'
+        - 'User.FindFirstValue(...)'
+        - '$X.OwnerId'
+        - '$X.UserId'
+        - '$P.Identity'
+        - '$AS.AuthorizeAsync(...)'
+        # An explicit permission decision in the handler (Plan 12 parity: role / permission gates).
+        - 'CheckPermission(...)'
+        - '$G.CheckPermission(...)'
+        - 'HasPermission(...)'
+        - '$G.HasPermission(...)'
+        - 'User.IsInRole(...)'
+    constraints:
+      # Repository-style lookups: the receiver is named like a data-access object.
+      - { metavar: REPO, matches: '([Rr]epo|[Rr]epository|[Ss]ervice|[Ss]tore|[Dd]ao)$' }
+      - { metavar: ID, is-not-literal: true }
+      - { metavar: P, matches: '^(User|user|principal|claimsPrincipal)$' }
+      # Phase 5 Dapper: a receiver named like a connection (the sql-injection rule's names), a
+      # single-row query method, a literal SQL whose WHERE compares an id column to a bound
+      # parameter, and no owner / tenant / user column anywhere in the statement.
+      - { metavar: DPC, matches: '(^_?(db|cn|con|cnn)$|[Cc]onn(ection)?$|\.(GetDbConnection|CreateConnection|OpenConnection)\(\)$)' }
+      - { metavar: DPM, matches: '^(QueryFirst|QueryFirstOrDefault|QuerySingle|QuerySingleOrDefault|Get)(Async)?$' }
+      - { metavar: DPSQL, matches: '^[@$]*"[^"]*[Ww][Hh][Ee][Rr][Ee]\s+(\w+\.)?\[?(\w*I[Dd]|\w*_id|id)\]?\s*=\s*@\w+' }
+      - { metavar: DPSQL, matches: '^(?!.*([Oo]wner|OWNER|[Tt]enant|TENANT|[Uu]ser_?[Ii]d|USER_?ID|[Cc]reated_?[Bb]y|CREATED_?BY))' }
+  - id: cs.user-enumeration
+    severity: low
+    languages: [csharp]
+    # Controller routes: meaningless on Razor / Web Forms view code.
+    views: false
+    cwe: CWE-204
+    owasp: "A07:2021"
+    message: "Login / reset handler returns a message that reveals whether the account exists (user enumeration, heuristic)"
+    fix: "Return one generic message (\"invalid credentials\") for unknown users and wrong passwords alike."
+    route:
+      path-matches: 'login|log-in|sign-?in(?!g)|forgot|reset|recover'
+      handler-contains:
+        - '$F($MSG, ...)'
+        - '$R.$F($MSG, ...)'
+        - '$R.$F($A, $MSG, ...)'
+    constraints:
+      - { metavar: MSG, matches: '^@?"[^"]*(([Uu]ser|[Aa]ccount|[Ee]-?mail|[Uu]sername|[Ll]ogin)[^"''`]{0,24}([Nn]ot [Ff]ound|[Dd]oes(n''t| not) [Ee]xist|[Nn]ot [Rr]egistered|[Nn]ot [Ee]xist)|[Nn]o [Ss]uch ([Uu]ser|[Aa]ccount)|[Uu]nknown ([Uu]ser|[Ee]-?mail|[Aa]ccount|[Uu]sername)|[Ii]nvalid [Uu]sername(?! or)|[Nn]o [Aa]ccount)' }
+  - id: cs.toctou-file
+    severity: low
+    languages: [csharp]
+    cwe: CWE-367
+    owasp: "A04:2021"
+    message: "File is checked, then used by path in the same function (check-then-use race, TOCTOU)"
+    fix: "Open once and act on the handle (exclusive create flags: O_EXCL / 'x' / CreateNew), instead of checking the path first."
+    pattern-either:
+      - { pattern: 'File.WriteAllText($P, ...)' }
+      - { pattern: 'File.WriteAllBytes($P, ...)' }
+      - { pattern: 'File.ReadAllText($P, ...)' }
+      - { pattern: 'File.Open($P, ...)' }
+      - { pattern: 'File.Delete($P)' }
+      - { pattern: 'new FileStream($P, ...)' }
+    function-contains:
+      - 'File.Exists($P)'
+  - id: cs.unkeyed-header-reflection
+    severity: low
+    languages: [csharp]
+    cwe: CWE-444
+    owasp: "A05:2021"
+    message: "An unkeyed forwarding header (X-Forwarded-Host, X-Original-URL...) is reflected into the response (cache poisoning / link poisoning)"
+    fix: "Build absolute URLs from configuration, not request headers; strip or allow-list forwarding headers at the proxy."
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: 'Request.Headers["X-Forwarded-Host"]' }
+        - { pattern: '$R.Headers["X-Forwarded-Host"]' }
+        - { pattern: 'Request.Headers["x-forwarded-host"]' }
+        - { pattern: '$R.Headers["x-forwarded-host"]' }
+        - { pattern: 'Request.Headers["X-Forwarded-Proto"]' }
+        - { pattern: '$R.Headers["X-Forwarded-Proto"]' }
+        - { pattern: 'Request.Headers["x-forwarded-proto"]' }
+        - { pattern: '$R.Headers["x-forwarded-proto"]' }
+        - { pattern: 'Request.Headers["X-Forwarded-Prefix"]' }
+        - { pattern: '$R.Headers["X-Forwarded-Prefix"]' }
+        - { pattern: 'Request.Headers["x-forwarded-prefix"]' }
+        - { pattern: '$R.Headers["x-forwarded-prefix"]' }
+        - { pattern: 'Request.Headers["X-Original-URL"]' }
+        - { pattern: '$R.Headers["X-Original-URL"]' }
+        - { pattern: 'Request.Headers["x-original-url"]' }
+        - { pattern: '$R.Headers["x-original-url"]' }
+        - { pattern: 'Request.Headers["X-Rewrite-URL"]' }
+        - { pattern: '$R.Headers["X-Rewrite-URL"]' }
+        - { pattern: 'Request.Headers["x-rewrite-url"]' }
+        - { pattern: '$R.Headers["x-rewrite-url"]' }
+        - { pattern: 'Request.Headers["X-Host"]' }
+        - { pattern: '$R.Headers["X-Host"]' }
+        - { pattern: 'Request.Headers["x-host"]' }
+        - { pattern: '$R.Headers["x-host"]' }
+        - { pattern: 'Request.Headers["X-Forwarded-Server"]' }
+        - { pattern: '$R.Headers["X-Forwarded-Server"]' }
+        - { pattern: 'Request.Headers["x-forwarded-server"]' }
+        - { pattern: '$R.Headers["x-forwarded-server"]' }
+      sinks:
+        - { pattern: 'Redirect($DATA)' }
+        - { pattern: '$R.Redirect($DATA, ...)' }
+        - { pattern: 'Content($DATA, ...)' }
+        - { pattern: '$R.WriteAsync($DATA, ...)' }
+        - { pattern: '$R.Headers[$N] = $DATA' }
+  - id: cs.zip-slip
+    severity: high
+    languages: [csharp]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Resolve the target path, canonicalise it and verify it stays under the extraction directory before writing; reject entries that escape it."
+    # Sources ignore constraints, and FullName is also FileInfo's, so the entry receivers are spelled out.
+    inherit-sources: false
+    # FullName is also FileInfo's: require an archive in the method.
+    function-contains:
+      - 'ZipFile.OpenRead(...)'
+      - 'ZipFile.Open(...)'
+      - 'new ZipArchive(...)'
+      - '$E.ExtractToFile(...)'
+      - '$E.Open()'
+      # SharpZipLib ZipInputStream / TarInputStream (phase 3).
+      - '$ZIS.GetNextEntry()'
+      # SharpCompress archive / reader factories (phase 3).
+      - 'ArchiveFactory.Open(...)'
+      - 'ReaderFactory.Open(...)'
+      - 'ZipArchive.Open(...)'
+      - 'RarArchive.Open(...)'
+      - 'SevenZipArchive.Open(...)'
+      - 'TarArchive.Open(...)'
+      - 'GZipArchive.Open(...)'
+    function-not-contains:
+      - '$X.StartsWith($Y)'
+      - '$X.StartsWith($Y, ...)'
+    taint:
+      sources:
+        - { pattern: 'entry.FullName' }
+        - { pattern: 'zipEntry.FullName' }
+        - { pattern: 'archiveEntry.FullName' }
+        - { pattern: 'e.FullName' }
+        # SharpZipLib: the entry GetNextEntry() returns carries its full path in Name (phase 3).
+        # (System.IO.Compression's ZipArchiveEntry.Name is only the last segment: not a source.)
+        - { pattern: '$ZIS.GetNextEntry()' }
+        # SharpCompress: IArchiveEntry / IReader.Entry Key is the full entry path (phase 3).
+        # Key is also KeyValuePair's: the receivers are spelled out and the method needs an archive.
+        - { pattern: 'entry.Key' }
+        - { pattern: 'archiveEntry.Key' }
+        - { pattern: '$RD.Entry.Key' }
+      sinks:
+        - { pattern: 'Path.Combine($D, $DATA, ...)' }
+        - { pattern: '$E.ExtractToFile($DATA, ...)' }
+        # SharpCompress entry / reader write (phase 3).
+        - { pattern: '$E.WriteToFile($DATA, ...)' }
+        - { pattern: 'File.Create($DATA, ...)' }
+        - { pattern: 'File.WriteAllBytes($DATA, ...)' }
+        - { pattern: 'new FileStream($DATA, ...)' }
+      sanitizers:
+        # The basename of an entry name cannot leave the extraction directory.
+        - { pattern: 'Path.GetFileName($X)' }
+  - id: cs.sql-injection-stored
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: "A value read back from the database is concatenated into SQL (second-order SQL injection; heuristic: every stored value is treated as untrusted)"
+    fix: "Bind stored values as query parameters too; validate identifiers (table / column names) against a strict allow-list before building SQL."
+    inherit-sources: false
+    function-not-contains:
+      - 'Regex.IsMatch($X, ...)'
+      - '$RE.IsMatch($X)'
+      - 'QuoteIdentifier(...)'
+      - 'AssertIdentifierSafe(...)'
+    taint:
+      sources:
+        - { pattern: 'reader.GetString(...)' }
+        - { pattern: 'rdr.GetString(...)' }
+        - { pattern: 'dr.GetString(...)' }
+        - { pattern: 'reader.GetValue(...)' }
+        - { pattern: 'rdr.GetValue(...)' }
+        - { pattern: 'dr.GetValue(...)' }
+        - { pattern: 'reader[$K]' }
+        - { pattern: 'rdr[$K]' }
+        - { pattern: 'dr[$K]' }
+        - { pattern: 'row[$K]' }
+        - { pattern: '$DT.Rows[$I][$K]' }
+        - { pattern: '$CMD.ExecuteScalar()' }
+        - { pattern: '$CTX.$SET.Find(...)' }
+        - { pattern: '$CTX.$SET.FindAsync(...)' }
+        - { pattern: '$CTX.$SET.FirstOrDefault(...)' }
+        - { pattern: '$CTX.$SET.FirstOrDefaultAsync(...)' }
+        - { pattern: '$CTX.$SET.SingleOrDefault(...)' }
+        - { pattern: '$REPO.GetByIdAsync(...)' }
+        - { pattern: '$REPO.GetById(...)' }
+        # Dapper single-row reads (method names specific enough without a receiver constraint).
+        - { pattern: '$C.QueryFirst<$T>(...)' }
+        - { pattern: '$C.QueryFirstAsync<$T>(...)' }
+        - { pattern: '$C.QueryFirstOrDefault<$T>(...)' }
+        - { pattern: '$C.QueryFirstOrDefaultAsync<$T>(...)' }
+        - { pattern: '$C.QuerySingle<$T>(...)' }
+        - { pattern: '$C.QuerySingleAsync<$T>(...)' }
+        - { pattern: '$C.QuerySingleOrDefault<$T>(...)' }
+        - { pattern: '$C.QuerySingleOrDefaultAsync<$T>(...)' }
+      sinks:
+        - { pattern: "new SqlCommand($DATA, ...)" }
+        - { pattern: "new SQLiteDataAdapter($DATA, ...)" }
+        - { pattern: "new MySqlCommand($DATA, ...)" }
+        - { pattern: "new MySqlDataAdapter($DATA, ...)" }
+        - { pattern: "new SQLiteCommand($DATA, ...)" }
+        - { pattern: "new SqlDataAdapter($DATA, ...)" }
+        - { pattern: "new NpgsqlCommand($DATA, ...)" }
+        - { pattern: "$CTX.Database.ExecuteSqlRaw($DATA, ...)" }
+        - { pattern: "$SET.FromSqlRaw($DATA, ...)" }
+        - { pattern: "$CMD.CommandText = $DATA" }
+        - { pattern: "$DC.$DM($DATA, ...)" }
+        - { pattern: "$DC.$DM<$DT>($DATA, ...)" }
+    constraints:
+      # Dapper: as in cs.sql-injection.
+      - { metavar: DC, matches: '(^_?(db|cn|con|cnn)$|[Cc]onn(ection)?$|\.(GetDbConnection|CreateConnection|OpenConnection)\(\)$)' }
+      - { metavar: DM, matches: '^(Query|QueryAsync|QueryFirst|QueryFirstAsync|QueryFirstOrDefault|QueryFirstOrDefaultAsync|QuerySingle|QuerySingleAsync|QuerySingleOrDefault|QuerySingleOrDefaultAsync|QueryMultiple|QueryMultipleAsync|Execute|ExecuteAsync|ExecuteScalar|ExecuteScalarAsync|ExecuteReader|ExecuteReaderAsync)$' }
+  - id: cs.connection-string-injection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-99
+    owasp: "A03:2021"
+    message: "User-controlled data selects the database connection string or host (connection-string injection)"
+    fix: "Take connection strings from configuration or the environment; never build them from request data (allow-list any user-selectable target)."
+    # DataSource / InitialCatalog are also data-bound control properties: only a
+    # connection-string builder receiver (by name) is a sink there.
+    constraints:
+      - { metavar: B, matches: '[Bb]uilder$|^c?s?csb$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: 'new SqlConnection($DATA)' }
+        - { pattern: 'new NpgsqlConnection($DATA)' }
+        - { pattern: 'new MySqlConnection($DATA)' }
+        - { pattern: 'new SqliteConnection($DATA)' }
+        - { pattern: 'new OracleConnection($DATA)' }
+        - { pattern: '$C.ConnectionString = $DATA' }
+        - { pattern: 'new SqlConnectionStringBuilder($DATA)' }
+        - { pattern: '$B.DataSource = $DATA' }
+        - { pattern: '$B.InitialCatalog = $DATA' }
+        # EF Core provider configuration (DbContextOptionsBuilder extension methods).
+        - { pattern: '$O.UseSqlServer($DATA, ...)' }
+        - { pattern: '$O.UseNpgsql($DATA, ...)' }
+        - { pattern: '$O.UseMySql($DATA, ...)' }
+        - { pattern: '$O.UseSqlite($DATA, ...)' }
+        - { pattern: '$O.UseOracle($DATA, ...)' }
+  - id: cs.csrf-missing
+    severity: medium
+    languages: [csharp]
+    # Controller routes: meaningless on Razor / Web Forms view code.
+    views: false
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "State-changing route in a framework without built-in CSRF protection has no CSRF guard and the project installs none (heuristic)"
+    fix: "Validate the anti-forgery token ([ValidateAntiForgeryToken], or AutoValidateAntiforgeryTokenAttribute as a global filter) on cookie-authenticated state-changing endpoints, or authenticate with a bearer header instead of a cookie."
+    group:
+      by: project
+      title: "No global CSRF protection: state-changing routes validate no token"
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: '(^|/)(login|logout|signin|sign-in|webhooks?|callback)'
+      # AllowAnonymous: a pre-authentication endpoint (login, token refresh) has no session to ride.
+      requires-guard: '(Validate|AutoValidate)Anti[Ff]orgeryToken|IgnoreAntiforgeryToken|AllowAnonymous'
+    # CSRF needs an ambient credential: only a cookie-authenticated project is exposed.
+    if-project-contains:
+      - '$S.AddCookie(...)'
+      - '$S.AddCookie()'
+      # ASP.NET Core Identity and OWIN register cookie authentication too (final review I4).
+      - '$S.AddDefaultIdentity<$U>(...)'
+      - '$S.AddIdentity<$U, $R>(...)'
+      - '$S.ConfigureApplicationCookie(...)'
+      - '$A.UseCookieAuthentication(...)'
+      - 'CookieAuthenticationDefaults.AuthenticationScheme'
+      - '$C.Request.Cookies.TryGetValue($K, out $V)'
+      - '$C.Request.Cookies[$K]'
+    unless-project-contains:
+      - '$O.Filters.Add(new AutoValidateAntiforgeryTokenAttribute())'
+      - '$O.Filters.Add<AutoValidateAntiforgeryTokenAttribute>()'
+      - '$O.Filters.Add(new ValidateAntiForgeryTokenAttribute())'
+  - id: cs.entity-exposure
+    severity: low
+    languages: [csharp]
+    cwe: CWE-213
+    owasp: "A01:2021"
+    message: "Handler returns a persistence object directly instead of a response DTO (excessive data exposure, heuristic)"
+    fix: "Map the entity to a response DTO that carries only the fields the client needs."
+    # A pattern rule (Plan 13): Ok() / Json() are controller results, and the repository
+    # shapes need per-entry context (the returned variable is the repository's result).
+    pattern-either:
+      # A DbSet queried and returned directly.
+      - { pattern: 'return Ok(await $DB.$SET.ToListAsync(...));' }
+      - { pattern: 'return Ok($DB.$SET.ToList());' }
+      - { pattern: 'return Ok($DB.$SET.Find($ID));' }
+      - { pattern: 'return Ok(await $DB.$SET.FindAsync($ID));' }
+      # A repository / service lookup result returned as-is (not mapped to a DTO first).
+      - { pattern: 'return Ok($E);', function-contains: ['var $E = await $REPO.$M(...);', 'var $E = $REPO.$M(...);'], function-not-contains: ['$MAPPER.Map<$T>(...)'] }
+      - { pattern: 'return Json($E);', function-contains: ['var $E = await $REPO.$M(...);', 'var $E = $REPO.$M(...);'], function-not-contains: ['$MAPPER.Map<$T>(...)'] }
+      - { pattern: 'return Ok(await $REPO.$M(...));' }
+      - { pattern: 'return Ok($REPO.$M(...));' }
+      # AutoMapper onto a type that is not a DTO / view model (an entity).
+      - { pattern: 'return Ok($MAPPER.Map<$MT>(...));' }
+      - { pattern: 'return Json($MAPPER.Map<$MT>(...));' }
+    function-not-contains:
+      - '$Q.Select($L)'
+    constraints:
+      - { metavar: REPO, matches: '([Rr]epo|[Rr]epository|[Ss]ervice|[Ss]tore|[Dd]ao)$' }
+      - { metavar: M, matches: '^(Get|Find|List|All|Fetch|Search|Query|Load)' }
+      # DTO-like names, also as arrays and inside (nested) generic collections.
+      - { metavar: MT, matches: '^(?!.*(Dto|DTO|View|ViewModel|Vm|VM|Response|Resource|Summary|Model|Contract|Result)s?(\[\])?>*$)' }
+  - id: cs.sensitive-field-serialized
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-200
+    owasp: "A01:2021"
+    message: "A model field holding a secret (password, token, API key, SSN, PIN) is serialized to clients: it carries no serializer-exclusion marker (heuristic)"
+    fix: "Exclude the field from serialization (@JsonIgnore, [JsonIgnore], json:\"-\", $hidden, select: false) or keep it off response models."
+    # Attribute-less auto-properties: [JsonIgnore] / [IgnoreDataMember] (any attribute) is not matched.
+    pattern-either:
+      - { pattern: 'public $T $F { get; set; }' }
+      - { pattern: 'public $T $F { get; init; }' }
+      - { pattern: 'public $T $F { get; set; } = $V;' }
+      - { pattern: 'public $T $F { get; init; } = $V;' }
+    # Output models: a models / entities / DTO file, not a request / command / options type.
+    file-matches: '^(?!.*(Request|Command|Input|Login|Register|SignUp|Options|Settings|Config|Configuration|Credential)[^/]*$)(?:.*(^|/)(Models?|Entities|Entity|Domain|Dtos?|ViewModels?|Responses?)/.*|.*(Dto|Model|Entity|Response|ViewModel)\.cs)$'
+    constraints:
+      - { metavar: F, matches: '^(?:[Pp]assword(?:_?[Hh]ash|_?[Ss]alt)?|(?:hashed_|Hashed)[Pp]assword|[Ss]ecret|[Aa]pi_?[Kk]ey|[Ss]sn|SSN|[Pp]in|PIN)$' }
+  - id: cs.session-fixation
+    severity: medium
+    languages: [csharp]
+    # Controller routes: meaningless on Razor / Web Forms view code.
+    views: false
+    cwe: CWE-384
+    owasp: "A07:2021"
+    message: "Login handler writes the session without abandoning the pre-login session (session fixation, classic ASP.NET)"
+    fix: "Call Session.Abandon() and clear the ASP.NET_SessionId cookie at login, then store the signed-in state in a new session."
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|authenticate'
+      handler-contains:
+        - 'Session[$K] = $V'
+        - '$C.Session[$K] = $V'
+      handler-not-contains:
+        - 'Session.Abandon()'
+        - '$C.Session.Abandon()'
+        - '$M.RemoveSessionID(...)'
+  - id: cs.clickjacking-disabled
+    severity: low
+    languages: [csharp]
+    cwe: CWE-1021
+    owasp: "A05:2021"
+    message: "Clickjacking protection (X-Frame-Options / frame-ancestors) is disabled"
+    fix: "Keep X-Frame-Options DENY/SAMEORIGIN or a CSP frame-ancestors directive."
+    pattern-either:
+      - { pattern: "$O.SuppressXFrameOptionsHeader = true" }
+      - { pattern: "$H.Remove($N)" }
+    constraints:
+      - { metavar: N, matches: '^@?"[Xx]-[Ff]rame-[Oo]ptions"$' }
+  - id: cs.graphql-injection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data is concatenated into a GraphQL document (GraphQL injection)
+    fix: Keep the GraphQL document constant and pass user data as variables.
+    # Server-side executors (HotChocolate, GraphQL.NET) legitimately run the client's own document,
+    # so those sinks take no $DATA: the whole call must carry request data AND the document must be
+    # built in place (concatenation / interpolation / String.Format), not passed through.
+    constraints:
+      - { metavar: EX, matches: '[Ee]xecut(or|er)$' }
+      - { metavar: QB, matches: '([Rr]equestBuilder|[Bb]uilder)' }
+      - { metavar: QS, matches: '^(?:@?"(?:[^"\\]|\\.)*"\s*\+|\$@?"|@\$"|[Ss]tring\.(?:Format|Concat)\(|[A-Za-z_][\w.]*\s*\+)' }
+      - { metavar: QL, matches: '\.Query\s*=\s*(?:@?"(?:[^"\\]|\\.)*"\s*\+|\$@?"|@\$"|[Ss]tring\.(?:Format|Concat)\(|[A-Za-z_][\w.]*\s*\+)' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "new GraphQLRequest($DATA, ...)" }
+        - { pattern: "new GraphQLHttpRequest($DATA, ...)" }
+        - { pattern: "new GraphQLRequest { ..., Query = $DATA, ... }" }
+        # HotChocolate: IRequestExecutor.ExecuteAsync(document) / QueryRequestBuilder.SetQuery(document).
+        - { pattern: "$EX.ExecuteAsync($QS, ...)" }
+        - { pattern: "$QB.SetQuery($QS)" }
+        # GraphQL.NET: documentExecuter.ExecuteAsync(o => { ...; o.Query = document; ... }).
+        - { pattern: "$EX.ExecuteAsync($QL)" }
+  - id: cs.nosql-injection
+    severity: high
+    languages: [csharp]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data reaches a NoSQL query object (operator / $where injection)
+    fix: Build filters with Builders<T>.Filter and typed values; never parse request text as a query document.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "BsonDocument.Parse($DATA)" }
+        - { pattern: "new BsonJavaScript($DATA)" }
+        - { pattern: "new JsonFilterDefinition<$T>($DATA)" }
+        - { pattern: "new BsonDocument(\"$where\", $DATA)" }
+        # Azure Cosmos DB SQL API.
+        - { pattern: "new QueryDefinition($DATA)" }
+        - { pattern: "$C.GetItemQueryIterator<$T>($DATA, ...)" }
+        - { pattern: "$C.GetItemQueryStreamIterator($DATA, ...)" }
+        # RavenDB raw RQL.
+        - { pattern: "$S.Advanced.RawQuery<$T>($DATA)" }
+        - { pattern: "$S.Advanced.AsyncRawQuery<$T>($DATA)" }
+      sanitizers:
+        # A parameterised Cosmos query definition: the tainted value is bound, not spliced
+        # (a spliced constructor argument is still reported at the constructor).
+        - { pattern: "$Q.WithParameter(...)" }
+  - id: cs.tainted-allocation
+    severity: medium
+    languages: [csharp]
+    cwe: CWE-770
+    owasp: "A04:2021"
+    message: User-controlled size drives a memory allocation or repetition (resource exhaustion)
+    fix: Clamp user-supplied sizes to a fixed maximum before allocating.
+    constraints:
+      # A size that is the length of data already received is proportional, not amplified.
+      - { metavar: DATA, matches: '^(?!.*\.(Length|LongLength|Count)\b)' }
+      # Phase 5 capacity sinks: an integer parse only.
+      - { metavar: NP, matches: '^(int|long|uint|short|Int32|Int64|UInt32|Int16)$' }
+      - { metavar: NC, matches: '^ToU?Int(16|32|64)$' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "new byte[$DATA]" }
+        - { pattern: "new char[$DATA]" }
+        - { pattern: "new int[$DATA]" }
+        - { pattern: "new string($C, $DATA)" }
+        - { pattern: "Enumerable.Repeat($V, $DATA)" }
+        # Phase 5: a request-controlled capacity. These constructors also take CONTENT (a string,
+        # a sequence, a byte[]), so the argument must be visibly an integer: parsed in place, or a
+        # local declared from a parse / as an integer type. ArrayPool.Rent only takes a size.
+        - { pattern: "ArrayPool<$T>.Shared.Rent($DATA)" }
+        - { pattern: "new List<$T>($NP.Parse($DATA))" }
+        - { pattern: "new StringBuilder($NP.Parse($DATA))" }
+        - { pattern: "new MemoryStream($NP.Parse($DATA))" }
+        - { pattern: "new List<$T>(Convert.$NC($DATA))" }
+        - { pattern: "new StringBuilder(Convert.$NC($DATA))" }
+        - { pattern: "new MemoryStream(Convert.$NC($DATA))" }
+        - pattern: "new List<$T>($DATA)"
+          function-contains: &cs-int-local ["int $DATA = ...;", "long $DATA = ...;", "uint $DATA = ...;", "var $DATA = int.Parse(...);", "var $DATA = long.Parse(...);", "var $DATA = Convert.ToInt32(...);", "var $DATA = Convert.ToInt64(...);"]
+        - pattern: "new StringBuilder($DATA)"
+          function-contains: *cs-int-local
+        - pattern: "new MemoryStream($DATA)"
+          function-contains: *cs-int-local
+      sanitizers:
+        - { pattern: "Math.Min($X, ...)" }
+  - id: cs.file-inclusion
+    severity: high
+    languages: [csharp]
+    cwe: CWE-98
+    owasp: "A03:2021"
+    message: User-controlled data selects the view / partial to render (file inclusion)
+    fix: Map the user's choice to a fixed allowlist of view names.
+    taint:
+      sources: []
+      sinks:
+        # Two-argument forms only: View(object) takes a MODEL, not a name.
+        - { pattern: "View($DATA, $M)" }
+        - { pattern: "PartialView($DATA, $M)" }
+        - { pattern: "$H.Partial($DATA, ...)" }
+        - { pattern: "$H.PartialAsync($DATA, ...)" }
+        - { pattern: "$H.RenderPartial($DATA, ...)" }
+        - { pattern: "$H.RenderPartialAsync($DATA, ...)" }
+  - id: cs.plaintext-storage
+    severity: low
+    languages: [csharp]
+    cwe: CWE-312
+    owasp: "A02:2021"
+    message: A credential or secret is stored in plaintext client-side storage (MAUI / Xamarin Preferences)
+    fix: Store secrets with SecureStorage, never Preferences.
+    pattern-either:
+      - { pattern: "Preferences.Set($K, $V)" }
+      - { pattern: "Preferences.Default.Set($K, $V)" }
+      - { pattern: "Application.Current.Properties[$K] = $V" }
+    constraints:
+      - { metavar: K, matches: "[\"'](?:[A-Za-z_]*)([Pp]ass(word|wd)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey|[Cc]redit_?[Cc]ard|[Ss]sn|[Cc]vv)[\"']" }
+  - id: cs.el-injection
+    severity: critical
+    languages: [csharp]
+    cwe: CWE-917
+    owasp: "A03:2021"
+    message: User-controlled data is parsed as a Dynamic LINQ / DynamicExpresso expression (expression injection)
+    fix: Never parse user input as a Dynamic LINQ or DynamicExpresso expression; map choices to fixed, typed predicates.
+    constraints:
+      # A lambda argument is ordinary LINQ, not a string expression.
+      - { metavar: DATA, matches: '^(?!.*=>)' }
+      # DynamicExpresso: Eval / Parse are common method names, so the receiver must be an Interpreter.
+      - { metavar: IN, matches: '[Ii]nterpreter' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$IN.Eval($DATA, ...)" }
+        - { pattern: "$IN.Eval<$T>($DATA, ...)" }
+        - { pattern: "$IN.Parse($DATA, ...)" }
+        - { pattern: "$IN.ParseAsDelegate<$T>($DATA, ...)" }
+        - { pattern: "$IN.ParseAsExpression<$T>($DATA, ...)" }
+        - { pattern: "DynamicExpressionParser.ParseLambda($T, $R, $DATA, ...)" }
+        - { pattern: "DynamicExpressionParser.ParseLambda($C, $T, $R, $DATA, ...)" }
+        - { pattern: "DynamicExpressionParser.ParseLambda<$T, $R>($C, $B, $DATA, ...)" }
+        - { pattern: "DynamicExpressionParser.ParseLambda<$R>($C, $B, $DATA, ...)" }
+        # The extension-call form q.Where(str) is not a sink: without types it cannot be told
+        # apart from ordinary LINQ over a typed Expression (Plan 14 live delta, BI repository).
+        - { pattern: "DynamicQueryableExtensions.Where($Q, $DATA, ...)" }
+        - { pattern: "DynamicQueryableExtensions.OrderBy($Q, $DATA, ...)" }
+        - { pattern: "DynamicQueryableExtensions.Select($Q, $DATA, ...)" }

@@ -1,0 +1,48 @@
+{
+  "subscriptionId": "00000000-0000-0000-0000-000000000000",
+  "notificationId": 3,
+  "id": "03c164c2-8912-4d5e-8009-3707d5f83734",
+  "eventType": "git.push",
+  "publisherId": "tfs",
+  "message": { "text": "Ada Committer pushed updates to Fabrikam-Fiber-Git:main." },
+  "resource": {
+    "commits": [
+      {
+        "commitId": "33b55f7cb7e7e245323987634f960cf4a6e6bc74",
+        "author": { "name": "Ada Committer", "email": "ada@example.test", "date": "2026-09-29T09:00:00Z" },
+        "committer": { "name": "Ada Committer", "email": "ada@example.test", "date": "2026-09-29T09:00:00Z" },
+        "comment": "Fixed bug in web.config file"
+      }
+    ],
+    "refUpdates": [
+      {
+        "name": "refs/heads/main",
+        "oldObjectId": "aad331d8d3b131fa9ae03cf5e53965b51942618a",
+        "newObjectId": "33b55f7cb7e7e245323987634f960cf4a6e6bc74"
+      },
+      {
+        "name": "refs/heads/release/1.0",
+        "oldObjectId": "0000000000000000000000000000000000000000",
+        "newObjectId": "44c66f8dc8f8f356434098745f071df5b7f7cd85"
+      },
+      {
+        "name": "refs/heads/feature/gone",
+        "oldObjectId": "55d77f9ed9f9f467545109856f182ef6c8f8de96",
+        "newObjectId": "0000000000000000000000000000000000000000"
+      }
+    ],
+    "repository": {
+      "id": "278d5cd2-584d-4b63-824a-2ba458937249",
+      "name": "Fabrikam-Fiber-Git",
+      "url": "https://dev.azure.com/fabrikam/_apis/git/repositories/278d5cd2-584d-4b63-824a-2ba458937249",
+      "project": { "id": "6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c", "name": "Fabrikam-Fiber-Git" },
+      "defaultBranch": "refs/heads/main",
+      "remoteUrl": "https://fabrikam@dev.azure.com/fabrikam/Fabrikam-Fiber-Git/_git/Fabrikam-Fiber-Git"
+    },
+    "pushedBy": { "displayName": "Ada Committer", "uniqueName": "ada@example.test" },
+    "pushId": 14,
+    "date": "2026-09-29T09:00:00Z"
+  },
+  "resourceVersion": "1.0",
+  "createdDate": "2026-09-29T09:00:01Z"
+}

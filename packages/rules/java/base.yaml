@@ -1,0 +1,2096 @@
+# Shared source set (Plan 7 Task 2): every taint rule in this pack inherits
+# these (a rule opts out with `inherit-sources: false`). Rules list only what is
+# specific to them — sinks, sanitizers, and (java) parameter-annotation sources,
+# which extends-sources cannot carry.
+extends-sources:
+  languages: [java]
+  sources:
+    - { pattern: "request.getParameter($X)" }
+    - { pattern: "request.getParameterValues($X)" }
+    - { pattern: "request.getHeader($X)" }
+    - { pattern: "request.getCookies()" }
+    - { pattern: "request.getQueryString()" }
+    - { pattern: "request.getReader()" }
+    - { pattern: "request.getInputStream()" }
+    - { pattern: "request.getHeaders($X)" }
+    - { pattern: "request.getHeaderNames()" }
+    - { pattern: "request.getParameterMap()" }
+    - { pattern: "request.getParameterNames()" }
+    - { pattern: "request.getPart($X)" }
+    - { pattern: "request.getParts()" }
+rules:
+  - id: java.cmd-injection
+    severity: critical
+    languages: [java]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    message: User-controlled data reaches process execution
+    fix: Use ProcessBuilder with a fixed argument list; never concatenate user input into commands.
+    taint:
+      # FP tuning R5: a value checked against a constant allow-list, or a closed identifier pattern, is not the request's.
+      guards: [allowlist, pattern]
+      sources:
+        # Spring MVC binds these annotated parameters straight from the request,
+        # so the parameter itself is the source (the controller method is an entry
+        # point with no caller to taint it). Bare names, matched by name only.
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "Runtime.getRuntime().exec($DATA)" }
+        - { pattern: "$RT.exec($DATA)" }
+        - { pattern: "new ProcessBuilder($DATA, ...)" }
+        # Apache Commons Exec: the command-line string is split into program +
+        # arguments, so a request-built string chooses what runs.
+        - { pattern: "CommandLine.parse($DATA, ...)" }
+        - { pattern: "new CommandLine($DATA)" }
+  - id: java.sql-injection
+    severity: critical
+    languages: [java]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: User-controlled data reaches a SQL statement
+    fix: Use PreparedStatement with bound parameters.
+    # $JDBC sinks (queryFor*/update/batchUpdate) are generic method names on an
+    # unknown receiver type; only a receiver NAMED like a JdbcTemplate counts
+    # (Signature.update(...) in WebGoat CryptoUtil is not SQL). A constraint on a
+    # metavar a sink does not bind passes vacuously, so the other sinks are
+    # unaffected (filters.ts).
+    # $STMT.execute* are generic names: a GraphQL / schema executor is not a statement,
+    # nor is a Commons Exec process executor (`executor`, `*DefaultExecutor` etc. — anchored names only,
+    # so a project `sqlExecutor` / `queryExecutor` stays a sink)
+    # or a Cassandra CqlSession / `session` (CQL: java.nosql-injection).
+    # $SR: MyBatis SqlRunner runs raw SQL; $DSLC: a jOOQ DSLContext's plain-SQL API.
+    constraints:
+      # FP tuning R2: the receiver's LAST name is a JdbcTemplate one — `templateHandlers` /
+      # `restTemplate` / `transactionTemplate` update(...) is not SQL. The name may be a
+      # getter call (`factory.getJdbcTemplate(ds)`), a cast (`((JdbcTemplate) bean)`), or be
+      # followed by a lookup (`jdbcTemplates.get("main")`, `jdbcs[0]`) (review I3).
+      - { metavar: JDBC, matches: '(?<![\w$])(?:\(\s*(?:[\w$]+\.)*\w*[Jj][Dd][Bb][Cc]\w*\s*\)\s*[\w$]+\s*\)|(?:\w*[Jj][Dd][Bb][Cc]\w*|(?!(?:[Rr]est|[Tt]ransaction|[Mm]ongo|[Rr]eactiveMongo|[Rr]edis|[Ss]tringRedis|[Kk]afka|[Jj]ms|[Rr]abbit|[Aa]mqp|[Ee]lasticsearch|[Rr]etry|[Ww]eb[Ss]ervice)Template(?![\w$]))\w*[Tt]emplate)(?:\s*\([^()]*\))?)(?:\s*(?:\.\s*get\s*\([^()]*\)|\[[^\]]*\]))*\s*$' }
+      # SQL text is never a lambda, a method reference or a command object.
+      - { metavar: DATA, not-shape: [function, object] }
+      - { metavar: STMT, matches: "^(?!session$)(?!(executor|[a-z]*(Default|Daemon|Process|Task|Command|Exec)Executor)$)(?!.*([Gg]raph[Qq][Ll]|[Gg]ql|[Ss]chema|[Cc]ql))" }
+      - { metavar: SR, matches: "[Ss]ql[Rr]unner" }
+      - { metavar: DSLC, matches: "^(dsl|dslContext|[a-zA-Z]*DSLContext|[a-z]*Dsl|jooq|create)$" }
+      # $ALLOW (sanitizer-only): an UPPER_CASE constant of two or more characters, i.e. a static
+      # allow-list map (a single letter is more likely a type or a generic). Caveat: a static
+      # MUTABLE cache named like a constant that is filled from requests would be trusted too.
+      - { metavar: ALLOW, matches: '^([\w$]+\.)*[A-Z][A-Z0-9_]+$' }
+    taint:
+      # FP tuning R4: a stored-data lookup's result (`repo.findByCode(c)`, `jdbc.query(...)`) is what the
+      # database holds, not the request's text: java.sql-injection-stored reports it reaching SQL.
+      lookups: clean
+      # FP tuning R5: an identifier checked against a constant allow-list (`validateTable(t)`) is safe.
+      guards: [allowlist, pattern]
+      sources:
+        # Spring MVC binds these annotated parameters straight from the request,
+        # so the parameter itself is the source (the controller method is an entry
+        # point with no caller to taint it). Bare names, matched by name only.
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sanitizers:
+        # FP tuning R4b: a lookup in a constant allow-list map (`TABLES.get(slug)`) yields a
+        # value the code chose, never the request's text.
+        - { pattern: "$ALLOW.get($X)" }
+        # FP tuning R4c: a run of bind placeholders.
+        - { pattern: 'Collections.nCopies($N, "?")' }
+        - { pattern: 'java.util.Collections.nCopies($N, "?")' }
+      sinks:
+        - { pattern: "$STMT.executeQuery($DATA)" }
+        - { pattern: "$STMT.execute($DATA)" }
+        - { pattern: "$STMT.executeUpdate($DATA)" }
+        - { pattern: "$CONN.prepareStatement($DATA, ...)" }
+        - { pattern: "$EM.createNativeQuery($DATA, ...)" }
+        - { pattern: "$EM.createQuery($DATA, ...)" }
+        - { pattern: "$JDBC.queryForList($DATA, ...)" }
+        - { pattern: "$JDBC.queryForObject($DATA, ...)" }
+        - { pattern: "$JDBC.queryForMap($DATA, ...)" }
+        - { pattern: "$JDBC.update($DATA, ...)" }
+        - { pattern: "$JDBC.batchUpdate($DATA, ...)" }
+        # MyBatis SqlRunner (raw SQL string, bound values follow).
+        - { pattern: "$SR.selectOne($DATA, ...)" }
+        - { pattern: "$SR.selectAll($DATA, ...)" }
+        - { pattern: "$SR.insert($DATA, ...)" }
+        - { pattern: "$SR.update($DATA, ...)" }
+        - { pattern: "$SR.delete($DATA, ...)" }
+        - { pattern: "$SR.run($DATA)" }
+        - { pattern: "new SqlRunner($C).$SRM($DATA, ...)" }
+        # jOOQ plain SQL: DSL.sql / condition / field text and DSLContext string APIs.
+        - { pattern: "DSL.sql($DATA, ...)" }
+        - { pattern: "DSL.query($DATA, ...)" }
+        - { pattern: "DSL.resultQuery($DATA, ...)" }
+        - { pattern: "DSL.condition($DATA, ...)" }
+        - { pattern: "DSL.field($DATA, ...)" }
+        - { pattern: "$DSLC.fetch($DATA, ...)" }
+        - { pattern: "$DSLC.fetchOne($DATA, ...)" }
+        - { pattern: "$DSLC.fetchLazy($DATA, ...)" }
+        - { pattern: "$DSLC.execute($DATA, ...)" }
+        - { pattern: "$DSLC.resultQuery($DATA, ...)" }
+        - { pattern: "$DSLC.query($DATA, ...)" }
+  - id: java.deserialization
+    severity: critical
+    languages: [java]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: User-controlled stream reaches Java deserialization
+    fix: Do not deserialize untrusted data; use an allowlisted object input filter.
+    constraints:
+      - { metavar: XS, matches: "([Xx][Ss]tream|^xs$)" }
+      - { metavar: K, matches: "[Kk]ryo" }
+    taint:
+      sources:
+        # Spring MVC binds these annotated parameters straight from the request,
+        # so the parameter itself is the source (the controller method is an entry
+        # point with no caller to taint it). Bare names, matched by name only.
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "new XMLDecoder($DATA, ...)" }
+        - { pattern: "new java.beans.XMLDecoder($DATA, ...)" }
+        - { pattern: "$XS.fromXML($DATA, ...)" }
+        - { pattern: "$K.readObject($DATA, ...)" }
+        - { pattern: "new ObjectInputStream($DATA)" }
+        # Hessian (phase 3): binary object graphs; readObject() instantiates the
+        # classes the stream names.
+        - { pattern: "new HessianInput($DATA)" }
+        - { pattern: "new Hessian2Input($DATA)" }
+  - id: java.ssrf
+    severity: high
+    languages: [java]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: User-controlled URL reaches an outbound request
+    fix: Validate the URL against an allowlist of hosts.
+    taint:
+      # FP tuning R5 / G1: a target vetted by an allow-list or an egress guard (a private-address
+      # check that throws: `guard.requireSafeTarget(url, CTX)`) before the request is not attacker-chosen.
+      guards: [allowlist, egress]
+      sources:
+        # Spring MVC binds these annotated parameters straight from the request,
+        # so the parameter itself is the source (the controller method is an entry
+        # point with no caller to taint it). Bare names, matched by name only.
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "new URL($DATA)" }
+        # java.net.http HttpClient (phase 2): the request's URI.
+        - { pattern: "HttpRequest.newBuilder($DATA)" }
+        - { pattern: "HttpRequest.newBuilder().uri($DATA)" }
+        # Apache HttpClient (phase 2): classic request objects and the fluent facade.
+        - { pattern: "new HttpGet($DATA)" }
+        - { pattern: "new HttpPost($DATA)" }
+        - { pattern: "new HttpPut($DATA)" }
+        - { pattern: "new HttpDelete($DATA)" }
+        - { pattern: "new HttpPatch($DATA)" }
+        - { pattern: "new HttpHead($DATA)" }
+        - { pattern: "Request.Get($DATA)" }
+        - { pattern: "Request.Post($DATA)" }
+        - { pattern: "Request.Put($DATA)" }
+        - { pattern: "Request.Delete($DATA)" }
+        # OkHttp (phase 2).
+        - { pattern: "new Request.Builder().url($DATA)" }
+        # Spring RestTemplate (phase 2): generic verbs (exchange / put / delete /
+        # execute), so only a receiver NAMED like a RestTemplate counts.
+        - { pattern: "$RT.getForObject($DATA, ...)" }
+        - { pattern: "$RT.getForEntity($DATA, ...)" }
+        - { pattern: "$RT.postForObject($DATA, ...)" }
+        - { pattern: "$RT.postForEntity($DATA, ...)" }
+        - { pattern: "$RT.postForLocation($DATA, ...)" }
+        - { pattern: "$RT.patchForObject($DATA, ...)" }
+        - { pattern: "$RT.exchange($DATA, ...)" }
+        - { pattern: "$RT.execute($DATA, ...)" }
+        - { pattern: "$RT.put($DATA, ...)" }
+        - { pattern: "$RT.delete($DATA, ...)" }
+        # Spring WebClient (phase 2): base URL, or a request spec's URI.
+        - { pattern: "WebClient.create($DATA)" }
+        - { pattern: "WebClient.builder().baseUrl($DATA)" }
+        - { pattern: "$WC.get().uri($DATA, ...)" }
+        - { pattern: "$WC.post().uri($DATA, ...)" }
+        - { pattern: "$WC.put().uri($DATA, ...)" }
+        - { pattern: "$WC.delete().uri($DATA, ...)" }
+        - { pattern: "$WC.patch().uri($DATA, ...)" }
+        - { pattern: "$WC.method($HM).uri($DATA, ...)" }
+    constraints:
+      - { metavar: RT, matches: '^(this\.)?([a-z]\w*RestTemplate|restTemplate|restOperations)$' }
+  - id: java.weak-hash-md5
+    severity: medium
+    languages: [java]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: MD5 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: "$C.getInstance($A, ...)" }
+      # Phase 4: Commons Codec / Spring DigestUtils and Guava Hashing helpers.
+      - { pattern: "$DU.md5(...)" }
+      - { pattern: "$DU.md5Hex(...)" }
+      - { pattern: "$DU.getMd5Digest()" }
+      - { pattern: "$DU.md5Digest(...)" }
+      - { pattern: "$DU.md5DigestAsHex(...)" }
+      - { pattern: "$DU.appendMd5DigestAsHex(...)" }
+      - { pattern: "$HG.md5()" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)MessageDigest$' }
+      - { metavar: A, matches: '^"[Mm][Dd][245]"$' }
+      - { metavar: DU, matches: '^(org\.apache\.commons\.codec\.digest\.|org\.springframework\.util\.)?DigestUtils$' }
+      - { metavar: HG, matches: '^(com\.google\.common\.hash\.)?Hashing$' }
+  - id: java.weak-hash-sha1
+    severity: medium
+    languages: [java]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: SHA-1 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: "$C.getInstance($A, ...)" }
+      # Phase 4: Commons Codec DigestUtils and Guava Hashing helpers.
+      - { pattern: "$DU.sha1(...)" }
+      - { pattern: "$DU.sha1Hex(...)" }
+      - { pattern: "$DU.sha(...)" }
+      - { pattern: "$DU.shaHex(...)" }
+      - { pattern: "$DU.getSha1Digest()" }
+      - { pattern: "$DU.getShaDigest()" }
+      - { pattern: "$HG.sha1()" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)MessageDigest$' }
+      - { metavar: A, matches: '^"[Ss][Hh][Aa](-?1)?"$' }
+      - { metavar: DU, matches: '^(org\.apache\.commons\.codec\.digest\.)?DigestUtils$' }
+      - { metavar: HG, matches: '^(com\.google\.common\.hash\.)?Hashing$' }
+  - id: java.path-traversal
+    severity: high
+    languages: [java]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: User-controlled data selects a filesystem path (path traversal)
+    fix: Reduce the name to its final component (basename) and resolve it under a fixed directory; never pass request data as a path.
+    constraints:
+      - { metavar: SC, matches: '^(this\.)?(servletContext|[a-z]\w*ServletContext)$' }
+    taint:
+      # FP tuning R5: a name checked against a constant allow-list is safe.
+      guards: [allowlist]
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "new java.io.File($DATA)" }
+        - { pattern: "new java.io.File($P, $DATA)" }
+        - { pattern: "new java.io.FileInputStream($DATA)" }
+        - { pattern: "new java.io.FileReader($DATA)" }
+        - { pattern: "java.nio.file.Paths.get($DATA, ...)" }
+        - { pattern: "new File($DATA)" }
+        - { pattern: "new File($P, $DATA)" }
+        - { pattern: "new FileInputStream($DATA)" }
+        - { pattern: "new FileReader($DATA)" }
+        - { pattern: "Paths.get($DATA, ...)" }
+        - { pattern: "Path.of($DATA, ...)" }
+        - { pattern: "Files.readAllBytes($DATA)" }
+        - { pattern: "Files.readString($DATA, ...)" }
+        - { pattern: "Files.newInputStream($DATA, ...)" }
+        - { pattern: "Files.delete($DATA)" }
+        - { pattern: "new FileSystemResource($DATA)" }
+        # ServletContext resources (phase 3): web-app files under the context root
+        # (WEB-INF included). $SC: a variable NAMED like a ServletContext.
+        - { pattern: "getServletContext().getResourceAsStream($DATA)" }
+        - { pattern: "getServletContext().getResource($DATA)" }
+        - { pattern: "getServletContext().getRealPath($DATA)" }
+        - { pattern: "$X.getServletContext().getResourceAsStream($DATA)" }
+        - { pattern: "$X.getServletContext().getResource($DATA)" }
+        - { pattern: "$X.getServletContext().getRealPath($DATA)" }
+        - { pattern: "$SC.getResourceAsStream($DATA)" }
+        - { pattern: "$SC.getResource($DATA)" }
+        - { pattern: "$SC.getRealPath($DATA)" }
+      sanitizers:
+        - { pattern: "FilenameUtils.getName($X)" }
+        - { pattern: "new File($X).getName()" }
+  - id: java.file-write
+    severity: high
+    languages: [java]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: User-controlled data selects the path of a file write
+    fix: Choose write destinations server-side; reduce any user-supplied name to its basename under a fixed directory.
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "new java.io.FileOutputStream($DATA, ...)" }
+        - { pattern: "new java.io.FileWriter($DATA, ...)" }
+        - { pattern: "new FileOutputStream($DATA, ...)" }
+        - { pattern: "new FileWriter($DATA, ...)" }
+        - { pattern: "Files.write($DATA, ...)" }
+        - { pattern: "Files.writeString($DATA, ...)" }
+        - { pattern: "Files.copy($S, $DATA, ...)" }
+        - { pattern: "$F.transferTo($DATA)" }
+        # Apache Commons IO (phase 3): the File argument is the write target.
+        - { pattern: "FileUtils.writeStringToFile($DATA, ...)" }
+        - { pattern: "FileUtils.writeByteArrayToFile($DATA, ...)" }
+        - { pattern: "FileUtils.writeLines($DATA, ...)" }
+        - { pattern: "FileUtils.write($DATA, ...)" }
+        - { pattern: "FileUtils.copyInputStreamToFile($S, $DATA)" }
+        - { pattern: "FileUtils.copyToFile($S, $DATA)" }
+        - { pattern: "FileUtils.copyFile($S, $DATA, ...)" }
+        - { pattern: "FileUtils.moveFile($S, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "FilenameUtils.getName($X)" }
+        - { pattern: "new File($X).getName()" }
+  - id: java.file-upload-path
+    severity: high
+    languages: [java]
+    cwe: CWE-434
+    owasp: "A04:2021"
+    message: An uploaded file's client-supplied name selects where it is written
+    fix: Store uploads under a server-generated name, or at least the basename of the client name, inside a fixed directory.
+    # Own source: MultipartFile's client-supplied name.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$F.getOriginalFilename()" }
+        # Servlet 3 Part and Commons FileUpload FileItem (phase 3). getName() is a
+        # generic name and rule constraints do not restrict taint sources, so the
+        # FileItem receiver names are spelled out (a bare `item` is too generic).
+        - { pattern: "$F.getSubmittedFileName()" }
+        - { pattern: "fileItem.getName()" }
+        - { pattern: "uploadItem.getName()" }
+        - { pattern: "uploadedItem.getName()" }
+      sinks:
+        - { pattern: "new FileOutputStream($DATA, ...)" }
+        - { pattern: "new FileWriter($DATA, ...)" }
+        - { pattern: "Files.write($DATA, ...)" }
+        - { pattern: "Files.writeString($DATA, ...)" }
+        - { pattern: "Files.copy($S, $DATA, ...)" }
+        - { pattern: "$F.transferTo($DATA)" }
+        - { pattern: "new File($DATA)" }
+        - { pattern: "new File($P, $DATA)" }
+        # Servlet Part.write(fileName) (phase 3): write is generic, so only a
+        # receiver NAMED like a Part ($PART) counts.
+        - { pattern: "$PART.write($DATA)" }
+      sanitizers:
+        - { pattern: "FilenameUtils.getName($X)" }
+        - { pattern: "new File($X).getName()" }
+    constraints:
+      - { metavar: PART, matches: '^(this\.)?(part|filePart|[a-z]\w*Part)$' }
+  - id: java.xss
+    severity: high
+    languages: [java]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTML response without encoding (XSS)
+    fix: HTML-encode user data for its output context, or render it through an auto-escaping template.
+    # $W.print/println/write: only a receiver named like the JSP/servlet response writer
+    # (`out`); System.out and PrintWriters over files (log writers) are not responses.
+    constraints:
+      - { metavar: W, matches: "^(out|jspWriter)$" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+        # JAX-RS parameter bindings.
+        - { param-annotation: QueryParam }
+        - { param-annotation: PathParam }
+        - { param-annotation: FormParam }
+        - { param-annotation: HeaderParam }
+        - { param-annotation: CookieParam }
+      sinks:
+        # FP tuning X1: a response the function declares JSON (and nothing else) is not rendered
+        # as HTML; each writer sink is spelled twice — no JSON declaration, or an HTML / text one
+        # as well (review M4).
+        - pattern: "$RESP.getWriter().write($DATA)"
+          function-contains: &textResponse
+            - '$R.setContentType("text/html")'
+            - '$R.setContentType("text/html;charset=UTF-8")'
+            - '$R.setContentType("text/html; charset=UTF-8")'
+            - '$R.setContentType("text/html;charset=utf-8")'
+            - '$R.setContentType("text/plain")'
+            - '$R.setContentType("text/plain;charset=UTF-8")'
+            - '$R.setContentType(MediaType.TEXT_HTML_VALUE)'
+            - '$R.setContentType(MediaType.TEXT_PLAIN_VALUE)'
+            - '$R.setContentType(MediaType.TEXT_HTML.toString())'
+        - { pattern: "$RESP.getWriter().print($DATA)", function-contains: *textResponse }
+        - { pattern: "$RESP.getWriter().println($DATA)", function-contains: *textResponse }
+        - { pattern: "$W.print($DATA)", function-contains: *textResponse }
+        - { pattern: "$W.println($DATA)", function-contains: *textResponse }
+        - { pattern: "$W.write($DATA)", function-contains: *textResponse }
+        - pattern: "$RESP.getWriter().write($DATA)"
+          function-not-contains: &jsonResponse
+            - '$R.setContentType("application/json")'
+            - '$R.setContentType("application/json;charset=UTF-8")'
+            - '$R.setContentType("application/json; charset=UTF-8")'
+            - '$R.setContentType("application/json;charset=utf-8")'
+            - '$R.setContentType("application/problem+json")'
+            - '$R.setContentType(MediaType.APPLICATION_JSON_VALUE)'
+            - '$R.setContentType(MediaType.APPLICATION_JSON_UTF8_VALUE)'
+            - '$R.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE)'
+            - '$R.setContentType(MediaType.APPLICATION_JSON.toString())'
+            - '$R.setContentType(MediaType.APPLICATION_JSON)'
+            - '$R.setHeader("Content-Type", "application/json")'
+            - '$R.setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)'
+        - { pattern: "$RESP.getWriter().print($DATA)", function-not-contains: *jsonResponse }
+        - { pattern: "$RESP.getWriter().println($DATA)", function-not-contains: *jsonResponse }
+        - { pattern: "$W.print($DATA)", function-not-contains: *jsonResponse }
+        - { pattern: "$W.println($DATA)", function-not-contains: *jsonResponse }
+        - { pattern: "$W.write($DATA)", function-not-contains: *jsonResponse }
+        # Spring MVC (phase 2): a handler's returned body. These match the whole
+        # handler (a return is a sink only in a body-writing handler), so the
+        # finding is at the handler and the returned expression is checked with
+        # the handler's bound parameters and inline sources (a local assigned in
+        # the body is not yet walked there). A class-level @RestController is
+        # out of reach of a method pattern: only method-level @ResponseBody,
+        # produces = text/html and ResponseEntity<String> handlers count. A Java
+        # parameter list has no `...` form, so each shape is spelled for 1-3
+        # parameters, and annotation arguments are matched as exact pairs
+        # (value = ..., produces = ...).
+        - pattern: '@... @ResponseBody @... String $M(@... $T1 $P1) { ...; return $DATA; }'
+          pattern-not: '@... @$MAP(value = $V, produces = $PR) @... String $M(@... $T1 $P1) { ... }'
+        - pattern: '@... @ResponseBody @... String $M(@... $T1 $P1, @... $T2 $P2) { ...; return $DATA; }'
+          pattern-not: '@... @$MAP(value = $V, produces = $PR) @... String $M(@... $T1 $P1, @... $T2 $P2) { ... }'
+        - pattern: '@... @ResponseBody @... String $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return $DATA; }'
+          pattern-not: '@... @$MAP(value = $V, produces = $PR) @... String $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ... }'
+        - { pattern: '@... @$MAP(value = $V, produces = MediaType.TEXT_HTML_VALUE) @... $RT $M(@... $T1 $P1) { ...; return $DATA; }' }
+        - { pattern: '@... @$MAP(value = $V, produces = "text/html") @... $RT $M(@... $T1 $P1) { ...; return $DATA; }' }
+        - { pattern: '@... @$MAP(value = $V, produces = MediaType.TEXT_HTML_VALUE) @... $RT $M(@... $T1 $P1, @... $T2 $P2) { ...; return $DATA; }' }
+        - { pattern: '@... @$MAP(value = $V, produces = "text/html") @... $RT $M(@... $T1 $P1, @... $T2 $P2) { ...; return $DATA; }' }
+        - { pattern: '@... @$MAP(value = $V, produces = MediaType.TEXT_HTML_VALUE) @... $RT $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return $DATA; }' }
+        - { pattern: '@... @$MAP(value = $V, produces = "text/html") @... $RT $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return $DATA; }' }
+        - { pattern: '@... ResponseEntity<String> $M(@... $T1 $P1) { ...; return ResponseEntity.ok($DATA); }' }
+        - { pattern: '@... ResponseEntity<String> $M(@... $T1 $P1, @... $T2 $P2) { ...; return ResponseEntity.ok($DATA); }' }
+        - { pattern: '@... ResponseEntity<String> $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return ResponseEntity.ok($DATA); }' }
+        - { pattern: "ResponseEntity.$S(...).contentType(MediaType.TEXT_HTML).body($DATA)" }
+        # JAX-RS (phase 2): a text/html resource method's return (method-level @Produces), or an entity typed text/html.
+        - { pattern: '@... @Produces(MediaType.TEXT_HTML) @... $RT $M(@... $T1 $P1) { ...; return $DATA; }' }
+        - { pattern: '@... @Produces("text/html") @... $RT $M(@... $T1 $P1) { ...; return $DATA; }' }
+        - { pattern: '@... @Produces(MediaType.TEXT_HTML) @... $RT $M(@... $T1 $P1, @... $T2 $P2) { ...; return $DATA; }' }
+        - { pattern: '@... @Produces("text/html") @... $RT $M(@... $T1 $P1, @... $T2 $P2) { ...; return $DATA; }' }
+        - { pattern: '@... @Produces(MediaType.TEXT_HTML) @... $RT $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return $DATA; }' }
+        - { pattern: '@... @Produces("text/html") @... $RT $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return $DATA; }' }
+        - { pattern: "Response.ok($DATA, MediaType.TEXT_HTML)" }
+        - { pattern: "Response.ok($DATA, \"text/html\")" }
+      sanitizers:
+        - { pattern: "StringEscapeUtils.escapeHtml4($X)" }
+        - { pattern: "HtmlUtils.htmlEscape($X, ...)" }
+        - { pattern: "Encode.forHtml($X)" }
+        - { pattern: "ESAPI.encoder().encodeForHTML($X)" }
+  - id: java.template-injection
+    severity: critical
+    languages: [java]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a server-side template (template injection)
+    fix: Never build template TEXT from user input; pass user data only as template variables.
+    constraints:
+      - { metavar: TE, matches: "[Tt]emplate[Ee]ngine$" }
+      - { metavar: PE, matches: "[Pp]ebble" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "new Template($N, new StringReader($DATA), ...)" }
+        - { pattern: "Velocity.evaluate($C, $W, $TAG, $DATA)" }
+        - { pattern: "$E.evaluate($C, $W, $TAG, $DATA)" }
+        # Thymeleaf TemplateEngine.process: with a StringTemplateResolver the first
+        # argument is the template text itself (and a built name reaches fragment
+        # expressions otherwise).
+        - { pattern: "$TE.process($DATA, $CTX, ...)" }
+        # Pebble: getLiteralTemplate compiles text. getTemplate takes a template NAME
+        # for the engine's loader (only a StringLoader-configured engine compiles it
+        # as text, which the receiver name cannot tell) — not a sink here.
+        - { pattern: "$PE.getLiteralTemplate($DATA)" }
+  - id: java.ldap-injection
+    severity: high
+    languages: [java]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: User-controlled data is built into an LDAP search filter (LDAP injection)
+    fix: Escape filter values with the library's LDAP filter encoder before building the filter.
+    # $LC: an UnboundID LDAPConnection / pool; the filter is the argument after a SearchScope.
+    constraints:
+      - { metavar: CTX, matches: "([Cc]tx|[Cc]ontext|[Ll]dap)" }
+      - { metavar: LSCOPE, matches: "SearchScope\\." }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$CTX.search($BASE, $DATA, ...)" }
+        # UnboundID LDAP SDK.
+        - { pattern: "$LC.search($BASE, $LSCOPE, $DATA, ...)" }
+        - { pattern: "new SearchRequest($BASE, $LSCOPE, $DATA, ...)" }
+        - { pattern: "Filter.create($DATA)" }
+      sanitizers:
+        - { pattern: "LdapEncoder.filterEncode($X)" }
+        - { pattern: "Encode.forLdapFilter($X)" }
+        - { pattern: "Filter.encodeValue($X)" }
+        - { pattern: "Filter.createEqualityFilter($A, $X)" }
+  - id: java.xpath-injection
+    severity: high
+    languages: [java]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: User-controlled data is built into an XPath expression (XPath injection)
+    fix: Use XPath variables / parameterized expressions; never concatenate user input into the expression text.
+    constraints:
+      - { metavar: XP, matches: "^([Xx][Pp]ath|xp)$" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$XP.evaluate($DATA, ...)" }
+        - { pattern: "$XP.compile($DATA)" }
+        # dom4j.
+        - { pattern: "$NODE.selectNodes($DATA, ...)" }
+        - { pattern: "$NODE.selectSingleNode($DATA)" }
+        - { pattern: "DocumentHelper.createXPath($DATA, ...)" }
+  - id: java.nosql-injection
+    severity: high
+    languages: [java]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data reaches a NoSQL query object (operator injection)
+    fix: Coerce query values to the expected scalar type (String/Number) and reject objects; never pass request bodies as filters.
+    # $CQL.execute takes CQL text or a Statement: a SimpleStatement / bound prepared
+    # statement handed to it is judged by its own sink (or is parameterised), not here.
+    constraints:
+      - { metavar: CQL, matches: "([Cc]ql|[Cc]assandra|^session$)" }
+      - { metavar: DATA, matches: "^(?!(SimpleStatement|BoundStatement)\\b)(?!.*\\.bind\\()" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "new BasicQuery($DATA, ...)" }
+        - { pattern: "Document.parse($DATA)" }
+        - { pattern: "BasicDBObject.parse($DATA)" }
+        # Elasticsearch: Lucene query-string syntax, raw JSON queries and bodies.
+        - { pattern: "QueryBuilders.queryStringQuery($DATA)" }
+        - { pattern: "QueryBuilders.wrapperQuery($DATA)" }
+        - { pattern: "$ESREQ.setJsonEntity($DATA)" }
+        # Cassandra DataStax driver: CQL text.
+        - { pattern: "SimpleStatement.newInstance($DATA, ...)" }
+        - { pattern: "SimpleStatement.builder($DATA)" }
+        - { pattern: "new SimpleStatement($DATA, ...)" }
+        - { pattern: "$CQL.execute($DATA, ...)" }
+  - id: java.el-injection
+    severity: critical
+    languages: [java]
+    cwe: CWE-917
+    owasp: "A03:2021"
+    message: User-controlled data is evaluated as an expression-language expression
+    fix: Never evaluate user input as SpEL/OGNL/MVEL; use a SimpleEvaluationContext and fixed expressions.
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$P.parseExpression($DATA, ...)" }
+        - { pattern: "Ognl.getValue($DATA, ...)" }
+        - { pattern: "Ognl.parseExpression($DATA)" }
+        - { pattern: "MVEL.eval($DATA, ...)" }
+        - { pattern: "MVEL.compileExpression($DATA, ...)" }
+        - { pattern: "$F.createValueExpression($C, $DATA, ...)" }
+  - id: java.graphql-injection
+    severity: high
+    languages: [java]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data is concatenated into a GraphQL document (GraphQL injection)
+    fix: Keep the GraphQL document constant and pass user data as variables.
+    constraints:
+      - { metavar: G, matches: "([Gg]raph[Qq][Ll]|[Gg]ql)" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$G.execute($DATA)" }
+        # Spring GraphQL client (GraphQlClient / HttpGraphQlClient).
+        - { pattern: "$G.document($DATA)" }
+  - id: java.header-injection
+    severity: medium
+    languages: [java]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTTP response header (response splitting if the runtime does not reject CR/LF)
+    fix: Validate header values against the expected format and strip CR/LF; prefer framework APIs that encode values.
+    constraints:
+      - { metavar: N, matches: "^(?!.*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin)" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$RESP.setHeader($N, $DATA)" }
+        - { pattern: "$RESP.addHeader($N, $DATA)" }
+        # Spring MVC ResponseEntity / JAX-RS Response builders.
+        - { pattern: "ResponseEntity.$RB(...).header($N, $DATA, ...)" }
+        - { pattern: "Response.$RB(...).header($N, $DATA)" }
+        - { pattern: "javax.ws.rs.core.Response.$RB(...).header($N, $DATA)" }
+        - { pattern: "jakarta.ws.rs.core.Response.$RB(...).header($N, $DATA)" }
+  - id: java.host-header-injection
+    severity: high
+    languages: [java]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: The request's Host header is used to build a link sent out-of-band (host header poisoning, e.g. password-reset links)
+    fix: Build absolute URLs from a configured base URL, never from the Host / X-Forwarded-Host header.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "request.getHeader(\"Host\")" }
+        - { pattern: "request.getHeader(\"X-Forwarded-Host\")" }
+        - { pattern: "request.getServerName()" }
+        - { pattern: "request.getRequestURL()" }
+        # Spring MVC (phase 2): links built from the current request's host, and a
+        # bound request header. Binding is matched by the bare annotation name, so
+        # any @RequestHeader parameter counts: every request header is
+        # client-chosen, and the sinks are outbound mail bodies.
+        - { pattern: "ServletUriComponentsBuilder.fromCurrentRequest()" }
+        - { pattern: "ServletUriComponentsBuilder.fromCurrentRequestUri()" }
+        - { pattern: "ServletUriComponentsBuilder.fromCurrentContextPath()" }
+        - { pattern: "ServletUriComponentsBuilder.fromCurrentServletMapping()" }
+        - { pattern: "ServletUriComponentsBuilder.fromRequest($R)" }
+        - { pattern: "ServletUriComponentsBuilder.fromRequestUri($R)" }
+        - { pattern: "ServletUriComponentsBuilder.fromContextPath($R)" }
+        - { param-annotation: RequestHeader }
+      sinks:
+        - { pattern: "$MSG.setText($DATA, ...)" }
+        - { pattern: "$MSG.setContent($DATA, ...)" }
+        - { pattern: "$HELPER.setText($DATA, ...)" }
+    constraints:
+      # setText / setContent are generic names (Swing labels, pages, DTOs): only a
+      # mail message / MimeMessageHelper by its conventional names.
+      - { metavar: MSG, matches: '^(msg|message|mimeMessage|mimeMsg|mailMessage|mail|email)$' }
+      - { metavar: HELPER, matches: '^(helper|messageHelper|mimeMessageHelper|mimeHelper|mailHelper)$' }
+  - id: java.open-redirect
+    severity: medium
+    languages: [java]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: User-controlled value selects a redirect target (open redirect)
+    fix: Redirect only to relative paths or an allowlist of known hosts.
+    taint:
+      # FP tuning R5: a target checked against a constant allow-list is safe.
+      guards: [allowlist]
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+        # JAX-RS parameter bindings.
+        - { param-annotation: QueryParam }
+        - { param-annotation: PathParam }
+        - { param-annotation: FormParam }
+        - { param-annotation: HeaderParam }
+        - { param-annotation: CookieParam }
+      sinks:
+        - { pattern: "$RESP.sendRedirect($DATA)" }
+        - { pattern: "new RedirectView($DATA, ...)" }
+        - { pattern: "new ModelAndView(\"redirect:\" + $DATA)" }
+        # JAX-RS (phase 2): 303 / 307 builders and an explicit Location on a Response builder.
+        - { pattern: "Response.seeOther($DATA)" }
+        - { pattern: "Response.temporaryRedirect($DATA)" }
+        - { pattern: "Response.$B(...).location($DATA)" }
+      sanitizers:
+        # Lookup-table indirection: a server-side map picks the target from a user KEY.
+        - { pattern: "$M.getOrDefault($K, ...)" }
+        - { pattern: "$M.get($K)" }
+  - id: java.cors-reflection
+    severity: high
+    languages: [java]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)
+    fix: Compare the Origin against an allowlist and emit only allowlisted values.
+    inherit-sources: false
+    constraints:
+      - { metavar: N, matches: "[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin" }
+    taint:
+      sources:
+        - { pattern: "request.getHeader(\"Origin\")" }
+        - { pattern: "request.getHeader(\"origin\")" }
+      sinks:
+        - { pattern: "$RESP.setHeader($N, $DATA)" }
+        - { pattern: "$RESP.addHeader($N, $DATA)" }
+        # Spring CorsConfiguration (phase 2): the allowed-origin list itself.
+        - { pattern: "$CC.addAllowedOrigin($DATA)" }
+        - { pattern: "$CC.addAllowedOriginPattern($DATA)" }
+        - { pattern: "$CC.setAllowedOrigins($DATA)" }
+        - { pattern: "$CC.setAllowedOriginPatterns($DATA)" }
+  - id: java.unsafe-reflection
+    severity: high
+    languages: [java]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: Untrusted data selects a class, method or function to invoke (unsafe reflection)
+    fix: Map user input to an allowlist of handlers; never resolve classes/methods by user-supplied name.
+    constraints:
+      - { metavar: CL, matches: "[Ll]oader" }
+      # getMethod/getField only on a Class object (X.class, getClass(), clazz ...), not any getField API.
+      - { metavar: C, matches: '(\.class|getClass\(\)|[Cc]lass|[Cc]lazz|[Cc]ls|[Kk]lass|[Tt]ype)$' }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "Class.forName($DATA, ...)" }
+        - { pattern: "$CL.loadClass($DATA, ...)" }
+        - { pattern: "$C.getMethod($DATA, ...)" }
+        - { pattern: "$C.getDeclaredMethod($DATA, ...)" }
+        - { pattern: "$C.getField($DATA)" }
+        - { pattern: "$C.getDeclaredField($DATA)" }
+        # Apache Commons BeanUtils (phase 3): a request-chosen property path reaches
+        # any getter / setter (class.classLoader... gadget chains); MethodUtils
+        # invokes a request-chosen method.
+        - { pattern: "BeanUtils.getProperty($B, $DATA)" }
+        - { pattern: "BeanUtils.setProperty($B, $DATA, $V)" }
+        - { pattern: "BeanUtils.copyProperty($B, $DATA, $V)" }
+        - { pattern: "PropertyUtils.getProperty($B, $DATA)" }
+        - { pattern: "PropertyUtils.setProperty($B, $DATA, $V)" }
+        - { pattern: "PropertyUtils.getNestedProperty($B, $DATA)" }
+        - { pattern: "PropertyUtils.setNestedProperty($B, $DATA, $V)" }
+        - { pattern: "PropertyUtils.getSimpleProperty($B, $DATA)" }
+        - { pattern: "PropertyUtils.setSimpleProperty($B, $DATA, $V)" }
+        - { pattern: "MethodUtils.invokeMethod($B, $DATA, ...)" }
+        - { pattern: "MethodUtils.invokeExactMethod($B, $DATA, ...)" }
+        - { pattern: "MethodUtils.invokeStaticMethod($B, $DATA, ...)" }
+  - id: java.code-injection
+    severity: critical
+    languages: [java]
+    cwe: CWE-94
+    owasp: "A03:2021"
+    message: Untrusted data is executed as code (code injection / sandbox escape)
+    fix: Never evaluate user input as code; sandboxes such as node:vm are not a security boundary.
+    constraints:
+      - { metavar: ENGINE, matches: "([Ee]ngine|[Ss]cript)" }
+      - { metavar: SH, matches: "([Ss]hell|[Gg]roovy)" }
+      - { metavar: JSH, matches: "[Jj][Ss]hell" }
+      - { metavar: BSH, matches: "([Bb]sh|[Bb]ean[Ss]hell|^interpreter$)" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$ENGINE.eval($DATA, ...)" }
+        - { pattern: "new GroovyShell().evaluate($DATA, ...)" }
+        - { pattern: "$SH.evaluate($DATA, ...)" }
+        - { pattern: "$SH.parse($DATA, ...)" }
+        # JShell (jdk.jshell) and BeanShell interpreters.
+        - { pattern: "JShell.create().eval($DATA)" }
+        - { pattern: "$JSH.eval($DATA)" }
+        - { pattern: "new Interpreter().eval($DATA, ...)" }
+        - { pattern: "new bsh.Interpreter().eval($DATA, ...)" }
+        - { pattern: "$BSH.eval($DATA, ...)" }
+  - id: java.regex-injection
+    severity: medium
+    languages: [java]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a regular expression (ReDoS / regex injection)
+    fix: Escape user input before embedding it in a pattern (Pattern.quote / re.escape / QuoteMeta).
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "Pattern.compile($DATA, ...)" }
+        - { pattern: "java.util.regex.Pattern.compile($DATA, ...)" }
+        - { pattern: "$S.replaceAll($DATA, $R)" }
+        - { pattern: "$S.replaceFirst($DATA, $R)" }
+        - { pattern: "$S.split($DATA, ...)" }
+      sanitizers:
+        - { pattern: "Pattern.quote($X)" }
+        - { pattern: "java.util.regex.Pattern.quote($X)" }
+  - id: java.format-string
+    severity: medium
+    languages: [java]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: User-controlled data is used as a format string
+    fix: Use a constant format string and pass user data only as arguments.
+    constraints:
+      - { metavar: W, matches: "^(out|writer|System\\.out|System\\.err)$" }
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "String.format($DATA, ...)" }
+        - { pattern: "$W.printf($DATA, ...)" }
+        - { pattern: "$W.format($DATA, ...)" }
+        # java.util.Formatter, String.formatted and MessageFormat patterns.
+        - { pattern: "new Formatter(...).format($DATA, ...)" }
+        - { pattern: "new java.util.Formatter(...).format($DATA, ...)" }
+        - { pattern: "$DATA.formatted(...)" }
+        - { pattern: "MessageFormat.format($DATA, ...)" }
+        - { pattern: "new MessageFormat($DATA, ...)" }
+  - id: java.tainted-allocation
+    severity: medium
+    languages: [java]
+    cwe: CWE-770
+    owasp: "A04:2021"
+    message: User-controlled size drives a memory allocation or repetition (resource exhaustion)
+    fix: Clamp user-supplied sizes to a fixed maximum before allocating.
+    taint:
+      # The sizes ARE typed scalars (`@RequestParam int n`): keep them as sources (FP tuning R1).
+      scalar-taint: true
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "new byte[$DATA]" }
+        - { pattern: "new char[$DATA]" }
+        - { pattern: "new int[$DATA]" }
+        - { pattern: "$S.repeat($DATA)" }
+        - { pattern: "ByteBuffer.allocate($DATA)" }
+        # Collections / builders with a request-sized initial capacity (phase 5). The same
+        # constructors also COPY a String / collection, so the argument must be visibly an
+        # integer: an int / long parameter, a local declared int / long, or an inline parse.
+        - pattern: "new ArrayList<>($DATA)"
+          pattern-inside: &intParam
+            - '@... $RT $M(@... int $DATA) { ... }'
+            - '@... $RT $M(@... int $DATA, @... $T1 $P1) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... int $DATA) { ... }'
+            - '@... $RT $M(@... int $DATA, @... $T1 $P1, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... int $DATA, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... $T2 $P2, @... int $DATA) { ... }'
+            - '@... $RT $M(@... long $DATA) { ... }'
+            - '@... $RT $M(@... long $DATA, @... $T1 $P1) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... long $DATA) { ... }'
+            - '@... $RT $M(@... long $DATA, @... $T1 $P1, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... long $DATA, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... $T2 $P2, @... long $DATA) { ... }'
+            - '@... $RT $M(@... Integer $DATA) { ... }'
+            - '@... $RT $M(@... Integer $DATA, @... $T1 $P1) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... Integer $DATA) { ... }'
+            - '@... $RT $M(@... Integer $DATA, @... $T1 $P1, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... Integer $DATA, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... $T2 $P2, @... Integer $DATA) { ... }'
+            - '@... $RT $M(@... Long $DATA) { ... }'
+            - '@... $RT $M(@... Long $DATA, @... $T1 $P1) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... Long $DATA) { ... }'
+            - '@... $RT $M(@... Long $DATA, @... $T1 $P1, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... Long $DATA, @... $T2 $P2) { ... }'
+            - '@... $RT $M(@... $T1 $P1, @... $T2 $P2, @... Long $DATA) { ... }'
+        - pattern: "new ArrayList<>($DATA)"
+          function-contains: &intLocal ['int $DATA = $V;', 'long $DATA = $V;', 'Integer $DATA = $V;', 'Long $DATA = $V;']
+        - pattern: "new HashMap<>($DATA)"
+          pattern-inside: *intParam
+        - pattern: "new HashMap<>($DATA)"
+          function-contains: *intLocal
+        - pattern: "new StringBuilder($DATA)"
+          pattern-inside: *intParam
+        - pattern: "new StringBuilder($DATA)"
+          function-contains: *intLocal
+        - { pattern: "new ArrayList<>(Integer.parseInt($DATA))" }
+        - { pattern: "new HashMap<>(Integer.parseInt($DATA))" }
+        - { pattern: "new StringBuilder(Integer.parseInt($DATA))" }
+      sanitizers:
+        - { pattern: "Math.min($X, ...)" }
+        - { pattern: "Integer.min($X, ...)" }
+  - id: java.sensitive-log
+    severity: low
+    languages: [java]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, SSN, card number) is written to a log (privacy violation)"
+    fix: Never log passwords, tokens or secrets; log only non-sensitive identifiers.
+    inherit-sources: false
+    constraints:
+      - { metavar: LOG, matches: "^(log|logger|LOG|LOGGER|LOGGER_|_log)$" }
+    taint:
+      # A secret field taints its object, not the object's other fields (Plan 13).
+      field-reads-clean: true
+      sources:
+        - { pattern: "request.getParameter(\"password\")" }
+        - { pattern: "request.getParameter(\"passwd\")" }
+        - { pattern: "request.getParameter(\"pwd\")" }
+        - { pattern: "request.getParameter(\"pass\")" }
+        - { pattern: "request.getParameter(\"secret\")" }
+        - { pattern: "request.getParameter(\"token\")" }
+        - { pattern: "request.getParameter(\"apiKey\")" }
+        - { pattern: "request.getParameter(\"api_key\")" }
+        - { pattern: "request.getParameter(\"creditCard\")" }
+        - { pattern: "request.getParameter(\"ssn\")" }
+        - { pattern: "request.getParameter(\"cvv\")" }
+        # Plan 12: property / getter reads NAMED like a secret or personal identifier (heuristic).
+        - { pattern: '$X.getPassword()' }
+        - { pattern: '$X.getSsn()' }
+        - { pattern: '$X.getCardNumber()' }
+        - { pattern: '$X.getToken()' }
+        - { pattern: '$X.getSecret()' }
+        - { pattern: '$X.getApiKey()' }
+        - { pattern: '$X.getCvv()' }
+      sinks:
+        - { pattern: "$LOG.info(...)" }
+        - { pattern: "$LOG.debug(...)" }
+        - { pattern: "$LOG.warn(...)" }
+        - { pattern: "$LOG.error(...)" }
+        - { pattern: "$LOG.trace(...)" }
+        - { pattern: "System.out.println(...)" }
+        - { pattern: "System.err.println(...)" }
+      sanitizers:
+        # Masked / redacted / hashed before logging.
+        - { pattern: 'mask($X)' }
+        - { pattern: '$M.mask($X)' }
+        - { pattern: 'redact($X)' }
+        - { pattern: '$M.redact($X)' }
+        - { pattern: '$E.encode($X)' }
+        - { pattern: 'BCrypt.hashpw(...)' }
+        - { pattern: 'DigestUtils.sha256Hex(...)' }
+  - id: java.stacktrace-exposure
+    severity: low
+    languages: [java]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: An exception's stack trace / error detail is sent back to the client
+    fix: Log the detail server-side and return a generic error message.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "ExceptionUtils.getStackTrace($E)" }
+        - { pattern: "$E.getStackTrace()" }
+        # Phase 2: an exception's message, on a receiver NAMED like an exception
+        # (a chat / mail object's getMessage() is data, not an error detail).
+        # Ruling (final review M3): name-bound by design, kept — a loop / lambda
+        # variable `e` of a non-exception type with a getMessage() (a chat event)
+        # would be read as an error detail; the engine has no declared types to tell.
+        - { pattern: "e.getMessage()" }
+        - { pattern: "ex.getMessage()" }
+        - { pattern: "exc.getMessage()" }
+        - { pattern: "exception.getMessage()" }
+        - { pattern: "throwable.getMessage()" }
+        - { pattern: "cause.getMessage()" }
+        - { pattern: "e.getLocalizedMessage()" }
+        - { pattern: "ex.getLocalizedMessage()" }
+        - { pattern: "exception.getLocalizedMessage()" }
+        # Throwable.printStackTrace(writer): the response writer is what makes it
+        # an exposure, so it is the tainted value (a local alias carries it). Only a
+        # response-named receiver: a log file's / report's getWriter() is not the client.
+        - { pattern: "response.getWriter()" }
+        - { pattern: "resp.getWriter()" }
+        - { pattern: "res.getWriter()" }
+        - { pattern: "httpResponse.getWriter()" }
+        - { pattern: "servletResponse.getWriter()" }
+        - { pattern: "httpServletResponse.getWriter()" }
+      sinks:
+        - { pattern: "$RESP.getWriter().write($DATA)" }
+        - { pattern: "$RESP.getWriter().print($DATA)" }
+        - { pattern: "$RESP.getWriter().println($DATA)" }
+        - { pattern: "$E.printStackTrace($DATA)" }
+        # Spring MVC (phase 2): an error body. ResponseEntity bodies anywhere, and
+        # the String an @ExceptionHandler returns (matched as the whole handler, as
+        # java.xss does: 1-3 parameters, finding at the handler).
+        - { pattern: "ResponseEntity.$S(...).body($DATA)" }
+        - { pattern: "ResponseEntity.ok($DATA)" }
+        - { pattern: "new ResponseEntity<>($DATA, ...)" }
+        - { pattern: '@... @ExceptionHandler($EX) @... String $M(@... $T1 $P1) { ...; return $DATA; }' }
+        - { pattern: '@... @ExceptionHandler @... String $M(@... $T1 $P1) { ...; return $DATA; }' }
+        - { pattern: '@... @ExceptionHandler($EX) @... String $M(@... $T1 $P1, @... $T2 $P2) { ...; return $DATA; }' }
+        - { pattern: '@... @ExceptionHandler @... String $M(@... $T1 $P1, @... $T2 $P2) { ...; return $DATA; }' }
+        - { pattern: '@... @ExceptionHandler($EX) @... String $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return $DATA; }' }
+        - { pattern: '@... @ExceptionHandler @... String $M(@... $T1 $P1, @... $T2 $P2, @... $T3 $P3) { ...; return $DATA; }' }
+  - id: java.weak-cipher
+    severity: high
+    languages: [java]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher / mode (DES, 3DES, RC2, RC4, Blowfish, ECB, or a provider-default AES that means ECB)"
+    fix: "Use AES/GCM/NoPadding (or ChaCha20-Poly1305) with a random nonce."
+    pattern-either:
+      - { pattern: "$C.getInstance($A)" }
+      # Phase 4: Bouncy Castle lightweight engines for broken ciphers, and a
+      # bare block engine inside a buffered cipher (no mode wrapper = ECB).
+      - { pattern: "new $ENG()" }
+      - { pattern: "new PaddedBufferedBlockCipher($BE, ...)" }
+      - { pattern: "new BufferedBlockCipher($BE)" }
+    constraints:
+      - { metavar: C, matches: '(^|\.)Cipher$' }
+      - { metavar: ENG, matches: '^(org\.bouncycastle\.crypto\.engines\.)?(DES|DESede|RC2|RC4|Blowfish)Engine$' }
+      - { metavar: BE, matches: '^(new\s+[\w.]*Engine\s*\(\s*\)|[\w.]*Engine\.newInstance\(\s*\))$' }
+      - { metavar: A, matches: '^"(([Dd][Ee][Ss]([Ee][Dd][Ee])?|TripleDES|3DES|RC2|RC4|ARCFOUR|Blowfish)(/[^"]*)?|AES|[^"]*/ECB(/[^"]*)?)"$' }
+  - id: java.static-iv
+    severity: medium
+    languages: [java]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector is a constant (literal or zero-filled array)"
+    fix: "Generate a fresh IV per message with SecureRandom and send it alongside the ciphertext."
+    pattern-either:
+      - { pattern: "new IvParameterSpec($IV, ...)" }
+      # Phase 4: the GCM nonce (tag length first).
+      - { pattern: "new GCMParameterSpec($TL, $IV, ...)" }
+      - { pattern: "new javax.crypto.spec.GCMParameterSpec($TL, $IV, ...)" }
+    constraints:
+      - { metavar: IV, matches: '^("|new byte\s*\[)' }
+  - id: java.hardcoded-crypto-key
+    severity: high
+    languages: [java]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key material is hard-coded in source"
+    fix: "Load keys from a key store, KMS or secret manager; never embed them in code."
+    pattern-either:
+      - { pattern: "new SecretKeySpec($K, ...)" }
+      # Phase 4: JWT HMAC signing keys (jjwt, Auth0 java-jwt). Their own
+      # metavar: a real-looking literal (6+ chars, not a ${...} placeholder),
+      # optionally .getBytes()'d or Base64-decoded. Documentation placeholders
+      # ("changeme", "<your-secret>", "YOUR_SECRET_KEY", "xxxxxx") are not keys.
+      - { pattern: "$KS.hmacShaKeyFor($JK)" }
+      - { pattern: "$JB.signWith($SA, $JK)" }
+      - { pattern: "$AL.HMAC256($JK)" }
+      - { pattern: "$AL.HMAC384($JK)" }
+      - { pattern: "$AL.HMAC512($JK)" }
+    constraints:
+      - { metavar: K, matches: '^("|new byte\s*\[\s*\]\s*\{)' }
+      - { metavar: KS, matches: '^(io\.jsonwebtoken\.security\.)?Keys$' }
+      - { metavar: SA, matches: '^(io\.jsonwebtoken\.)?SignatureAlgorithm\.HS(256|384|512)$' }
+      - { metavar: AL, matches: '^(com\.auth0\.jwt\.algorithms\.)?Algorithm$' }
+      - { metavar: JK, matches: '^(((io\.jsonwebtoken\.io\.)?Decoders\.BASE64(URL)?|(java\.util\.)?Base64\.get(Url|Mime)?Decoder\(\s*\))\.decode\(\s*)?"(?!\$\{|[<{]|[Yy]our|YOUR|[Cc]hange_?[Mm]e|CHANGEME|x{4,}|X{4,})[^"\s]{6,}"' }
+  - id: java.insecure-random
+    severity: medium
+    languages: [java]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator produces a security-sensitive value (token, secret, key, session, OTP)"
+    fix: "Use java.security.SecureRandom for security-sensitive values."
+    pattern-either:
+      - { pattern: "new Random(...)" }
+      - { pattern: "new java.util.Random(...)" }
+      - { pattern: "Math.random()" }
+      - { pattern: "ThreadLocalRandom.current()" }
+      # Phase 4: Commons Lang RandomStringUtils static helpers (a shared
+      # java.util.Random) — not the secure() generator, and not the overload
+      # that is handed its own Random (a SecureRandom) as the last argument.
+      - { pattern: "$RSU.random(...)", pattern-not: "$RSU.random($R1, $R2, $R3, $R4, $R5, $R6, $R7)" }
+      - { pattern: "$RSU.randomAlphanumeric(...)" }
+      - { pattern: "$RSU.randomAlphabetic(...)" }
+      - { pattern: "$RSU.randomNumeric(...)" }
+      - { pattern: "$RSU.randomAscii(...)" }
+      - { pattern: "$RSU.randomPrint(...)" }
+      - { pattern: "$RSU.randomGraph(...)" }
+    constraints:
+      - { metavar: RSU, matches: '^(org\.apache\.commons\.lang3?\.)?RandomStringUtils$' }
+    # "token" excludes NLP names (tokenizer / tokenization, a `tokens` list):
+    # tokenizerLabel / sampleTokens are not secrets; issuing tokens
+    # (createNewTokens, generateTokens, refreshTokens) still is.
+    in-function: '([Tt]oken(?!i[sz]|s([^a-z]|$))|TOKEN(?!I[SZ]|S([^A-Z]|$))|([Cc]reate|[Gg]enerate|[Ii]ssue|[Nn]ew|[Rr]efresh|[Mm]ake|[Rr]otate)[A-Za-z_]*[Tt]okens|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|([Oo]tp|OTP)([A-Z_0-9]|$)|[Ss]ession_?([Ii]d|ID|[Tt]oken|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Tt]oken|[Cc]ode|[Pp]ass|[Ll]ink|[Kk]ey)|[Cc]aptcha|[Vv]erif(y|ication)_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)'
+  - id: java.cert-validation-disabled
+    severity: high
+    languages: [java]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or hostname validation is disabled: any man-in-the-middle is accepted"
+    fix: "Keep validation on; to trust a private CA, add it to the trust store / CA bundle instead."
+    # An empty (or comment-only) checkServerTrusted trusts every certificate.
+    pattern-either:
+      - { pattern: "$X.setDefaultHostnameVerifier($V)" }
+      - { pattern: "$X.setHostnameVerifier($V)" }
+      - { pattern: "$X.setSSLHostnameVerifier($V)" }
+      # Phase 4: OkHttpClient.Builder — an accept-all verifier, or a socket
+      # factory paired with a trust manager in a file that defines an empty
+      # (trust-all) checkServerTrusted.
+      - { pattern: "$X.hostnameVerifier($V)" }
+      - pattern: "$X.sslSocketFactory($SF, $TM)"
+        file-contains:
+          - '@... void checkServerTrusted($T1 $A, $T2 $B) {}'
+          - '@... void checkServerTrusted($T1 $A, $T2 $B) throws $E {}'
+      - { pattern: "new SSLConnectionSocketFactory($CTX, $V)" }
+      - { pattern: "new TrustAllStrategy()" }
+      - { pattern: "new TrustSelfSignedStrategy()" }
+      - { pattern: '@... void checkServerTrusted($T1 $A, $T2 $B) {}' }
+      - { pattern: '@... void checkServerTrusted($T1 $A, $T2 $B) throws $E {}' }
+      - { pattern: '@... void checkServerTrusted($T1 $A, $T2 $B, $T3 $C) {}' }
+      - { pattern: '@... void checkServerTrusted($T1 $A, $T2 $B, $T3 $C) throws $E {}' }
+    constraints:
+      - { metavar: V, matches: '^(\(?\s*\w+\s*,\s*\w+\s*\)?\s*->\s*(true|\{\s*return\s+true\s*;\s*\})|(NoopHostnameVerifier\.INSTANCE|new\s+NoopHostnameVerifier\(\s*\)|(SSLConnectionSocketFactory\.)?ALLOW_ALL_HOSTNAME_VERIFIER))$' }
+  - id: java.weak-tls-version
+    severity: high
+    languages: [java]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Obsolete SSL/TLS protocol version (SSLv2/v3, TLS 1.0/1.1) is enabled"
+    fix: "Require TLS 1.2 or newer."
+    pattern-either:
+      - { pattern: "SSLContext.getInstance($P, ...)" }
+      # Phase 4: SSLSocket / SSLEngine / SSLServerSocket enabled protocols.
+      - { pattern: "$S.setEnabledProtocols($EP)" }
+      # Phase 4: OkHttp ConnectionSpec.Builder.
+      - { pattern: "$CS.tlsVersions(..., $TV, ...)" }
+    constraints:
+      - { metavar: P, matches: '^"(SSL|SSLv[23]|TLSv1|TLSv1\.1)"$' }
+      - { metavar: EP, matches: '^new\s+String\s*\[\s*\]\s*\{[^}]*"(SSLv[23]|TLSv1|TLSv1\.1)"' }
+      - { metavar: TV, matches: '^((okhttp3\.)?TlsVersion\.(SSL_3_0|TLS_1_0|TLS_1_1)|"(SSLv3|TLSv1|TLSv1\.1)")$' }
+  - id: java.cleartext-http
+    severity: low
+    languages: [java]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Request to a literal cleartext http:// URL (not loopback): traffic can be read or altered in transit"
+    fix: "Use https:// (and keep certificate validation on)."
+    pattern-either:
+      - { pattern: "new URL($URL)" }
+      - { pattern: "new HttpGet($URL)" }
+      - { pattern: "new HttpPost($URL)" }
+      - { pattern: "$R.getForObject($URL, ...)" }
+      - { pattern: "$R.getForEntity($URL, ...)" }
+      - { pattern: "$R.postForObject($URL, ...)" }
+      # Phase 4: OkHttp Request.Builder and java.net.http HttpRequest.
+      - { pattern: "$RB.url($URL)" }
+      - { pattern: "$HR.newBuilder(URI.create($URL))" }
+      - { pattern: "$HB.uri(URI.create($URL))" }
+    constraints:
+      - { metavar: RB, matches: '^new\s+(okhttp3\.)?Request\.Builder\s*\(\s*\)' }
+      - { metavar: HR, matches: '^(java\.net\.http\.)?HttpRequest$' }
+      - { metavar: HB, matches: '^(java\.net\.http\.)?HttpRequest\.newBuilder\s*\(' }
+      # Not loopback, and not the link-local cloud metadata endpoint (AWS / Azure,
+      # GCP) or the Android emulator's host alias 10.0.2.2: plain http by design.
+      - { metavar: URL, matches: '^[@bB]?["''`]http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"''`]|$))' }
+  - id: java.grpc-insecure
+    severity: medium
+    languages: [java]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server without transport security (plaintext)"
+    fix: "Use TLS channel/server credentials (and mTLS between services)."
+    pattern-either:
+      - { pattern: "$B.usePlaintext(...)" }
+      # Phase 4: a server builder that the method never gives TLS. Limit: per
+      # method only — TLS configured in a helper the builder is passed to is not
+      # seen (FP).
+      - pattern: "$SB.forPort($PORT)"
+        function-not-contains: ["$X.useTransportSecurity(...)", "$X.sslContext(...)"]
+      - { pattern: "Grpc.newServerBuilderForPort($PORT, InsecureServerCredentials.create())" }
+    constraints:
+      - { metavar: SB, matches: '^(io\.grpc\.(netty\.(shaded\.io\.grpc\.netty\.)?)?)?(ServerBuilder|NettyServerBuilder)$' }
+  - id: java.insecure-cookie
+    severity: medium
+    languages: [java]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is created without HttpOnly or Secure (explicitly off, or left at an insecure default)"
+    fix: "Set Secure and HttpOnly (and SameSite) on session and auth cookies."
+    pattern-either:
+      - { pattern: "$C.setSecure(false)" }
+      - { pattern: "$C.setHttpOnly(false)" }
+      - { pattern: "$B.secure(false)" }
+      - { pattern: "$B.httpOnly(false)" }
+      # Plan 12: flag NOT set at all (the framework default is not HttpOnly).
+      - { pattern: 'new Cookie($N, $V)', function-not-contains: ['$C.setHttpOnly($H)', '$C.setMaxAge(0)'] }
+      - { pattern: 'new javax.servlet.http.Cookie($N, $V)', function-not-contains: ['$C.setHttpOnly($H)', '$C.setMaxAge(0)'] }
+      - { pattern: 'ResponseCookie.from(...)', function-not-contains: ['$B.httpOnly($H)'] }
+    constraints:
+      - { metavar: V, matches: '^(?!""$)' }
+  - id: java.cors-permissive
+    severity: medium
+    languages: [java]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin (wildcard or reflected), possibly with credentials"
+    fix: "Allow-list the exact origins that may call the API; never combine a wildcard/reflected origin with credentials."
+    # A bare @CrossOrigin allows every origin (Spring's default).
+    pattern-either:
+      - { pattern: "$R.allowedOrigins(\"*\")" }
+      - { pattern: "$R.allowedOriginPatterns(\"*\")" }
+      - { pattern: "$C.addAllowedOrigin(\"*\")" }
+      - { pattern: "$C.addAllowedOriginPattern(\"*\")" }
+      - { pattern: "$R.setHeader($HN, $HV)" }
+      - { pattern: "$R.addHeader($HN, $HV)" }
+      - { pattern: '@CrossOrigin' }
+      - { pattern: '@CrossOrigin($O)' }
+      - { pattern: '@CrossOrigin($OK = $O)' }
+      - { pattern: '@CrossOrigin($OK = $O, $K2 = $V2)' }
+      - { pattern: '@CrossOrigin($K2 = $V2, $OK = $O)' }
+    constraints:
+      - { metavar: HN, matches: '^"[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin"$' }
+      - { metavar: HV, matches: '^"\*"$' }
+      - { metavar: O, matches: '^("\*"|\{\s*"\*"\s*\})$' }
+      - { metavar: OK, matches: '^(origins|value|originPatterns)$' }
+  - id: java.clickjacking-disabled
+    severity: low
+    languages: [java]
+    cwe: CWE-1021
+    owasp: "A05:2021"
+    message: "Clickjacking protection (X-Frame-Options / frame-ancestors) is disabled"
+    fix: "Keep X-Frame-Options DENY/SAMEORIGIN or a CSP frame-ancestors directive."
+    pattern-either:
+      - { pattern: "$H.frameOptions().disable()" }
+      - { pattern: "$H.frameOptions($F -> $F.disable())" }
+      - { pattern: "$H.frameOptions($REF)" }
+    constraints:
+      - { metavar: REF, matches: '::disable$' }
+  - id: java.csrf-disabled
+    severity: high
+    languages: [java]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "CSRF protection is disabled"
+    fix: "Keep CSRF protection on for state-changing, cookie-authenticated endpoints."
+    # FP tuning C1: a STATELESS filter chain (no session; a bearer header authenticates each
+    # request) has no ambient credential for a cross-site request to ride — reported only when
+    # the project carries its token in a COOKIE (set as one, or read back from one). Stateless is
+    # judged per chain: the function building it (review I4), not the whole file.
+    pattern-either:
+      - { pattern: "$H.csrf().disable()", function-not-contains: &stateless ['$SM.sessionCreationPolicy(SessionCreationPolicy.STATELESS)', '$SM.securityContextRepository(NoOpServerSecurityContextRepository.getInstance())'] }
+      - { pattern: "$H.csrf($C -> $C.disable())", function-not-contains: *stateless }
+      - { pattern: "$H.csrf($REF)", function-not-contains: *stateless }
+      - { pattern: "$H.csrf().disable()", function-contains: *stateless, if-project-contains: &cookieToken ['ResponseCookie.from($CK, ...)', 'new Cookie($CK, $CV)', 'new javax.servlet.http.Cookie($CK, $CV)', 'new jakarta.servlet.http.Cookie($CK, $CV)', '$CK.equals($CC.getName())', '$CC.getName().equals($CK)', 'WebUtils.getCookie($CR, $CK)', '@CookieValue($CK)', '$CR.addHeader("Set-Cookie", $SC)', '$CR.setHeader("Set-Cookie", $SC)', '$CR.addHeader(HttpHeaders.SET_COOKIE, $SC)', '$CR.header(HttpHeaders.SET_COOKIE, $SC)'] }
+      - { pattern: "$H.csrf($C -> $C.disable())", function-contains: *stateless, if-project-contains: *cookieToken }
+      - { pattern: "$H.csrf($REF)", function-contains: *stateless, if-project-contains: *cookieToken }
+    constraints:
+      - { metavar: REF, matches: '::disable$' }
+      # A credential-carrying cookie name (`"access_token"`, `JWT_COOKIE`, `"auth"`, `"id_token"`,
+      # `"SESSION"`, `"sid"`, `"remember-me"`) (review I5).
+      - { metavar: CK, matches: '^"?[\w.-]*([Tt]oken|TOKEN|[Jj]wt|JWT|[Bb]earer|BEARER|[Aa]ccess|ACCESS|[Ss]ession|SESSION|[Aa]uth|AUTH|[Rr]emember|REMEMBER)[\w.-]*"?$|^"?([\w.-]*[_.-])?([Ss]id|SID)([_.-][\w.-]*)?"?$' }
+      # A raw Set-Cookie header value carrying such a cookie.
+      - { metavar: SC, matches: '([Tt]oken|TOKEN|[Jj]wt|JWT|[Bb]earer|[Ss]ession|SESSION|[Aa]uth|AUTH|[Rr]emember|REMEMBER|\b[Ss]id\b|\bSID\b)' }
+  - id: java.jwt-unverified
+    severity: high
+    languages: [java]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (unsigned 'none' algorithm, unverified parse, or validation switched off)"
+    fix: "Verify the signature with a pinned algorithm and enforce expiry; never accept 'none'."
+    pattern-either:
+      - { pattern: "$P.parse($T)" }
+      - { pattern: "$Q.parseClaimsJwt($T)" }
+      # Phase 4: Auth0 java-jwt decode() only parses; a verifier's verify() in the
+      # method — of the token or of the decoded JWT (WebGoat JWTHeaderJKUEndpoint) —
+      # validates it. Reading only the key id / algorithm (a JWKS key lookup
+      # before verification) is not an unverified use of the claims.
+      - pattern: "$JW.decode($T)"
+        function-not-contains: ["$V.verify($VX)"]
+        pattern-not-inside: ["$JW.decode($T).getKeyId()", "$JW.decode($T).getAlgorithm()"]
+      # Phase 4: Nimbus — PlainJWT is unsecured by definition; a parsed
+      # JWT / SignedJWT needs verify(verifier) or a JWT processor.
+      - { pattern: "$PJ.parse($T)" }
+      - pattern: "$NP.parse($T)"
+        function-not-contains: ["$J.verify($VF)", "$PR.process($X, ...)"]
+    constraints:
+      - { metavar: P, matches: '^Jwts\.parser' }
+      - { metavar: JW, matches: '^(com\.auth0\.jwt\.)?JWT$' }
+      - { metavar: PJ, matches: '^(com\.nimbusds\.jwt\.)?PlainJWT$' }
+      - { metavar: NP, matches: '^(com\.nimbusds\.jwt\.)?(JWTParser|SignedJWT)$' }
+  - id: java.xxe-enabled
+    severity: high
+    languages: [java]
+    cwe: CWE-611
+    owasp: "A05:2021"
+    message: "XML parser is configured to resolve external entities / DTDs (XXE)"
+    fix: "Disallow DOCTYPE declarations and external entities (disallow-doctype-decl=true, DtdProcessing.Prohibit, resolve_entities=False)."
+    pattern-either:
+      # A parser factory created with its defaults (external entities / DTDs on)
+      # in a method that never hardens it.
+      - pattern: "$FT.newInstance()"
+        function-not-contains:
+          - "$X.setFeature(\"http://apache.org/xml/features/disallow-doctype-decl\", true)"
+          - "$X.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)"
+          - "$X.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, \"\")"
+          - "$X.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, \"\")"
+          - "$X.setProperty(XMLInputFactory.SUPPORT_DTD, false)"
+          - "$X.setProperty(\"javax.xml.stream.supportDTD\", false)"
+      # dom4j SAXReader (phase 3): resolves DTDs / external entities unless hardened.
+      - pattern: "new SAXReader()"
+        function-not-contains:
+          - "$X.setFeature(\"http://apache.org/xml/features/disallow-doctype-decl\", true)"
+          - "$X.setFeature(\"http://xml.org/sax/features/external-general-entities\", false)"
+      # JAXB (phase 3): Unmarshaller has no XXE switch; unmarshalling a raw stream
+      # parses with defaults. The fix routes the input through a hardened
+      # XMLInputFactory / SAXParserFactory in the same method. Receiver: an inline
+      # createUnmarshaller() or a variable NAMED like an Unmarshaller ($UM).
+      - pattern: "$CTX.createUnmarshaller().unmarshal($IN)"
+        function-not-contains:
+          - "$X.setFeature(\"http://apache.org/xml/features/disallow-doctype-decl\", true)"
+          - "$X.setProperty(XMLInputFactory.SUPPORT_DTD, false)"
+          - "$X.setProperty(\"javax.xml.stream.supportDTD\", false)"
+          - "$X.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)"
+      - pattern: "$UM.unmarshal($IN)"
+        function-not-contains:
+          - "$X.setFeature(\"http://apache.org/xml/features/disallow-doctype-decl\", true)"
+          - "$X.setProperty(XMLInputFactory.SUPPORT_DTD, false)"
+          - "$X.setProperty(\"javax.xml.stream.supportDTD\", false)"
+          - "$X.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)"
+      - { pattern: "$F.setExpandEntityReferences(true)" }
+      - { pattern: "$F.setFeature($ON, true)" }
+      - { pattern: "$F.setFeature($OFF, false)" }
+      - { pattern: "$F.setProperty($P, true)" }
+    constraints:
+      - { metavar: ON, matches: 'external-(general|parameter)-entities|load-external-dtd' }
+      - { metavar: OFF, matches: 'disallow-doctype-decl' }
+      - { metavar: P, matches: '(IS_SUPPORTING_EXTERNAL_ENTITIES|SUPPORT_DTD|isSupportingExternalEntities|supportDTD)' }
+      - { metavar: FT, matches: '(^|\.)(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXTransformerFactory|SchemaFactory)$' }
+      - { metavar: UM, matches: '^(this\.)?(unmarshaller|[a-z]\w*Unmarshaller)$' }
+  - id: java.unsafe-yaml-load
+    severity: medium
+    languages: [java]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "YAML is loaded with a loader that can construct arbitrary objects"
+    fix: "Use a safe loader (yaml.safe_load, SafeConstructor, the js-yaml default schema)."
+    pattern-either:
+      - { pattern: "new Yaml()" }
+      - { pattern: "new Yaml(new Constructor(...))" }
+      # YamlBeans (phase 3): class tags (!com.example.Gadget) construct arbitrary
+      # types unless the reader config ignores them.
+      - pattern: "new YamlReader(...)"
+        function-not-contains:
+          - "$C.readConfig.setClassTags(false)"
+  - id: java.polymorphic-json
+    severity: high
+    languages: [java]
+    cwe: CWE-502
+    owasp: "A08:2021"
+    message: "Polymorphic (type-name) JSON deserialization is enabled: the payload chooses the class to instantiate"
+    fix: "Disable default typing / TypeNameHandling; bind to concrete types or use an allow-list type validator."
+    # Annotation arguments take no `...` in java, so the pair positions are spelled out.
+    pattern-either:
+      - { pattern: "$M.enableDefaultTyping(...)" }
+      - { pattern: "$M.activateDefaultTyping(...)" }
+      - { pattern: "$M.enableDefaultTypingAsProperty(...)" }
+      - { pattern: "$C.setAutoTypeSupport(true)" }
+      - { pattern: '@JsonTypeInfo(use = $U)' }
+      - { pattern: '@JsonTypeInfo(use = $U, $K = $V)' }
+      - { pattern: '@JsonTypeInfo($K = $V, use = $U)' }
+      - { pattern: '@JsonTypeInfo(use = $U, $K = $V, $K2 = $V2)' }
+      - { pattern: '@JsonTypeInfo($K = $V, use = $U, $K2 = $V2)' }
+      - { pattern: '@JsonTypeInfo($K = $V, $K2 = $V2, use = $U)' }
+    constraints:
+      - { metavar: U, matches: '^((JsonTypeInfo\.)?Id\.)?(MINIMAL_)?CLASS$' }
+  - id: java.insecure-tempfile
+    severity: low
+    languages: [java]
+    cwe: CWE-377
+    owasp: "A01:2021"
+    message: "Temporary file with a predictable name or shared location (race / symlink attack)"
+    fix: "Create temp files atomically in a private directory (mkstemp, Files.createTempFile, os.CreateTemp, mkdtemp)."
+    pattern-either:
+      - { pattern: "File.createTempFile(...)" }
+      # Guava (phase 3): deprecated; java.nio.file.Files has no createTempDir, so
+      # the unqualified name is Guava's.
+      - { pattern: "Files.createTempDir()" }
+      - { pattern: "com.google.common.io.Files.createTempDir()" }
+  - id: java.hardcoded-credential
+    severity: high
+    languages: [java]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from a secret manager or the environment; rotate the exposed value."
+    # Values under a fixtures/ directory are synthetic test data (FP tuning S4); the secrets
+    # analyzer still reports them, at secrets.testSeverity.
+    file-matches: '^(?!(?:.*/)?fixtures/)'
+    pattern-either:
+      - { pattern: "String $N = $V;" }
+      - { pattern: "private String $N = $V;" }
+      - { pattern: "public String $N = $V;" }
+      - { pattern: "protected String $N = $V;" }
+      - { pattern: "final String $N = $V;" }
+      - { pattern: "private final String $N = $V;" }
+      - { pattern: "public final String $N = $V;" }
+      - { pattern: "static final String $N = $V;" }
+      - { pattern: "private static final String $N = $V;" }
+      - { pattern: "public static final String $N = $V;" }
+      - { pattern: "protected static final String $N = $V;" }
+      - { pattern: "private static String $N = $V;" }
+      - { pattern: "public static String $N = $V;" }
+      - { pattern: "$O.$N = $V" }
+      - { pattern: "$O.$S($V)" }
+      - { pattern: "DriverManager.getConnection($URL, $USR, $V)" }
+      - { pattern: "java.sql.DriverManager.getConnection($URL, $USR, $V)" }
+    constraints:
+      - { metavar: N, matches: '^["''`]?([A-Za-z0-9_$]*[_a-z0-9])?([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Pp]wd|PWD|[Ss]ecret|SECRET|[Ss]ecret_?[Kk]ey|SECRET_?KEY|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Kk]ey|ACCESS_?KEY|[Pp]rivate_?[Kk]ey|PRIVATE_?KEY)["''`]?$|^["''`]?[A-Za-z0-9_$]*[_a-z0-9]([Tt]oken|TOKEN)["''`]?$' }
+      # Not a placeholder (iac.secret-in-config / rb.hardcoded-credential shape:
+      # a ${...} / $VAR / {{...}} / %VAR% / <...> reference, ENC(...), vault:,
+      # changeme, password* / secret*, your_..., example..., xxx / *** runs,
+      # "not supplied / provided / set", true / false / null / none).
+      - { metavar: V, matches: '^[@bBrRuU]?["''`](?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|%\{.*\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|[Nn]ot[_-]?([Ss]upplied|[Pp]rovided|[Ss]et)|NOT[_-]?(SUPPLIED|PROVIDED|SET)|true|false|null|none)["''`]$)(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+      - { metavar: S, matches: '^set(Password|Passwd|Secret|ApiKey|AccessKey|PrivateKey|ClientSecret|Token)$' }
+  - id: java.plaintext-password-compare
+    severity: medium
+    languages: [java]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared in plaintext (stored or compared without a password hash)"
+    fix: "Store a slow salted hash (bcrypt/argon2/scrypt/PBKDF2) and compare with the library's verify function."
+    pattern-either:
+      - { pattern: "$U.$G().equals($X)" }
+      - { pattern: "$X.equals($U.$G())" }
+      - { pattern: "$U.$P.equals($X)" }
+    constraints:
+      - { metavar: G, matches: '^getPass(word|wd)$' }
+      - { metavar: P, matches: '^["'']?([Pp]ass(word|wd)?|PASSWORD|[Pp]wd)["'']?$' }
+      - { metavar: X, matches: '^(?!["''`]{2}$)(?!(null|NULL|undefined|None|nil|nullptr)$)(?!.*([Hh]ash|[Dd]igest|md5|MD5|sha|SHA|[Bb]crypt|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|cpassword|[Pp]assword2|[Nn]ew[Pp]assword|[Oo]ld[Pp]assword))' }
+      - { metavar: U, matches: '^(?!(req|request|ctx\.request|params|form|\$_(POST|GET|REQUEST|COOKIE)|\$request|\$req)\b)' }
+  - id: java.role-from-request
+    severity: high
+    languages: [java]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (role / admin / permissions) is set from request data"
+    fix: "Derive roles and privileges server-side from the authenticated principal and policy, never from the request."
+    taint:
+      # A request-chosen flag (`setAdmin(admin)`, `setAdmin("admin".equals(role))`) is the finding.
+      scalar-taint: true
+      sources:
+        # Spring-bound handler parameters (phase 5; see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+        - { param-annotation: ModelAttribute }
+      # PRIVILEGE semantics only. A field merely NAMED role (a vendor contact's job title, a
+      # territory or meeting participant's role, a chart of accounts' role) is business data:
+      # `role` / `accessLevel` count only on a user-like object (by declared type, else by
+      # name); the admin flag, permissions and authorities count anywhere; Spring Security's
+      # authorities and User builder roles always. A share's / territory setting's access
+      # level is a business grant made by an authorized endpoint, not a user privilege.
+      sinks:
+        - { pattern: "$O.$PS($DATA)" }
+        - { pattern: "$O.$PF = $DATA" }
+        - { pattern: "$U.$RS($DATA)" }
+        - { pattern: "$U.$RF = $DATA" }
+        - { pattern: "new SimpleGrantedAuthority($DATA)" }
+        - { pattern: "new org.springframework.security.core.authority.SimpleGrantedAuthority($DATA)" }
+        - { pattern: "AuthorityUtils.createAuthorityList($DATA, ...)" }
+        - { pattern: "$B.roles($DATA, ...)" }
+        - { pattern: "$B.authorities($DATA, ...)" }
+    constraints:
+      - { metavar: PS, matches: '^set(Admin|IsAdmin|Permissions|Authorities|GrantedAuthorities|Staff|IsStaff|Superuser|IsSuperuser|Privileges?|UserRole|SecurityRole)$' }
+      - { metavar: PF, matches: '^([Ii]s_?[Aa]dmin|IS_ADMIN|[Aa]dmin|[Pp]ermissions?|[Ii]s_?[Ss]taff|[Ii]s_?[Ss]uperuser|[Aa]uthorities|[Gg]ranted_?[Aa]uthorities|[Uu]ser_?[Rr]ole|[Pp]rivileges?)$' }
+      - { metavar: RS, matches: '^set(Role|Roles|AccessLevel)$' }
+      - { metavar: RF, matches: '^([Rr]oles?|[Aa]ccess_?[Ll]evel)$' }
+      - { metavar: U, type-matches: '(User|Account|Member|Principal|Admin|Operator|Identity|Subject|Login|Credential|Security|Auth|Iam)' }
+      - { metavar: B, matches: '(^|\.)User\s*\.\s*(withUsername|builder|withDefaultPasswordEncoder|withUserDetails)\b' }
+  - id: java.websocket-origin
+    severity: high
+    languages: [java]
+    cwe: CWE-1385
+    owasp: "A01:2021"
+    message: "WebSocket endpoint accepts connections from any origin (cross-site WebSocket hijacking)"
+    fix: "Check the Origin header against an allow-list."
+    pattern-either:
+      - { pattern: "$R.setAllowedOrigins(\"*\")" }
+      - { pattern: "$R.setAllowedOriginPatterns(\"*\")" }
+      # Jakarta / javax WebSocket (phase 2): a ServerEndpointConfig.Configurator
+      # override whose origin check accepts every Origin.
+      - { pattern: '@... boolean checkOrigin($T $O) { return true; }' }
+  - id: java.redos
+    severity: medium
+    languages: [java]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS)"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier / RE2), and bound input length."
+    pattern-either:
+      - { pattern: "Pattern.compile($RE, ...)" }
+      - { pattern: "Pattern.matches($RE, $I)" }
+      - { pattern: "$S.matches($RE)" }
+      - { pattern: "$S.replaceAll($RE, $R)" }
+      - { pattern: "$S.replaceFirst($RE, $R)" }
+      - { pattern: "$S.split($RE, ...)" }
+    constraints:
+      - { metavar: RE, matches: '^[@rRbBuU]*(["''`])(?:\\.|(?!\1).)*\1$' }
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      - { metavar: RX, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks: the author already guarded it.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RX, matches: '^(?!.*[*+?}]\+)' }
+  - id: java.route-missing-authz
+    severity: medium
+    languages: [java]
+    cwe: CWE-862
+    owasp: "A01:2021"
+    message: "State-changing route has no authentication / authorization guard (heuristic: guard names on the route)"
+    fix: "Require an authenticated, authorized principal on the route (middleware, @PreAuthorize, [Authorize], login_required), or install it globally."
+    group:
+      by: project
+      title: "No global authorization guard: state-changing routes have none of their own"
+    route:
+      # Servlet routes (phase 5) are left out: their authorization lives in web.xml / filters.
+      # JAX-RS limits (final review M9): @Path / @RolesAllowed declared on a resource
+      # INTERFACE the class implements are not read, and a global auth ContainerRequestFilter
+      # (@Provider) is not a project veto — such resources are reported per route.
+      frameworks: [spring, jaxrs]
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|log-in|signin|sign-in|signup|sign-up|register|forgot|reset|password|health|public|webhook|callback|oauth|static|assets|favicon|ping|status|metrics|csrf|captcha|verify|confirm|activate|subscribe|contact|feedback|search|^/?$'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict|permit_?all|deny_?all'
+    unless-project-contains:
+      - '$H.authorizeHttpRequests(...)'
+      - '$H.authorizeRequests(...)'
+      - '$H.authorizeExchange(...)'
+  - id: java.route-unauthenticated
+    severity: low
+    languages: [java]
+    cwe: CWE-306
+    owasp: "A07:2021"
+    message: "Sensitive-looking route (admin/account/profile...) is reachable without an authentication guard (heuristic)"
+    fix: "Guard the route with the framework's authentication middleware / annotation."
+    group:
+      by: project
+      title: "No global authentication: sensitive routes are reachable anonymously"
+    route:
+      # Servlet routes (phase 5) are left out: their authentication lives in web.xml / filters.
+      # JAX-RS limits (final review M9): see java.route-missing-authz.
+      frameworks: [spring, jaxrs]
+      methods: [GET]
+      path-matches: 'admin|account|settings|profile|internal|dashboard|manage|(^|/)users?(/|$)'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict|permit_?all|deny_?all'
+    unless-project-contains:
+      - '$H.authorizeHttpRequests(...)'
+      - '$H.authorizeRequests(...)'
+      - '$H.authorizeExchange(...)'
+  - id: java.rate-limit-missing
+    severity: low
+    languages: [java]
+    cwe: CWE-307
+    owasp: "A07:2021"
+    message: "Authentication route (login / reset / OTP) has no rate limit (heuristic: guard names and global limiters)"
+    fix: "Rate-limit and lock out repeated attempts on authentication routes."
+    group:
+      by: project
+      title: "No global rate limiter: authentication routes are unthrottled"
+    route:
+      frameworks: [spring, jaxrs]
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|reset|forgot|otp|2fa|mfa|two-factor|verify-?account|recover'
+      requires-guard: 'rate|limit|throttle|slow_?down|brute'
+    unless-project-contains:
+      - 'RateLimiter.create(...)'
+      - 'Bucket4j.builder()'
+  - id: java.session-fixation
+    severity: medium
+    languages: [java]
+    cwe: CWE-384
+    owasp: "A07:2021"
+    message: "Login handler writes the session without regenerating its id (session fixation)"
+    fix: "Regenerate the session id at login (req.session.regenerate, session.cycle_key / clear, changeSessionId, session_regenerate_id)."
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|authenticate'
+      handler-contains:
+        - '$R.getSession().setAttribute($K, $V)'
+        - '$S.setAttribute($K, $V)'
+      handler-not-contains:
+        - '$R.changeSessionId()'
+        - '$S.invalidate()'
+        - '$R.getSession().invalidate()'
+    unless-project-contains:
+      - '$H.sessionManagement(...)'
+      - '$H.formLogin(...)'
+  - id: java.idor-candidate
+    severity: medium
+    languages: [java]
+    cwe: CWE-639
+    owasp: "A01:2021"
+    message: "Route loads a record by a client-supplied id with no ownership / tenant check in the handler (IDOR candidate, heuristic)"
+    fix: "Scope the lookup to the current principal (owner / tenant filter) or authorize access to the loaded object."
+    group:
+      by: file
+      title: "Records loaded by client-supplied id without an ownership check"
+    route:
+      frameworks: [spring, jaxrs]
+      handler-contains:
+        - '$R.findById($ID)'
+        - '$R.getById($ID)'
+        - '$R.getOne($ID)'
+        - '$R.getReferenceById($ID)'
+        # Plan 12: write-by-id (delete / update a record chosen by the client).
+        - '$R.deleteById($ID)'
+        # JPA EntityManager (phase 5): only a receiver NAMED like one ($EM, see java.entity-exposure).
+        - '$EM.find($C, $ID)'
+        - '$EM.getReference($C, $ID)'
+      handler-not-contains:
+        - 'SecurityContextHolder.getContext()'
+        - '$X.getOwner()'
+        - '$X.getUserId()'
+        - '$X.getPrincipal()'
+        - '$A.getAuthentication()'
+        - '$P.getName()'
+        - '@AuthenticationPrincipal'
+    constraints:
+      - { metavar: ID, is-not-literal: true }
+      - { metavar: P, matches: '^(principal|authentication|auth|currentUser)$' }
+      - { metavar: EM, matches: '^(this\.)?(em|entityManager|[a-z]\w*EntityManager)$' }
+  - id: java.user-enumeration
+    severity: low
+    languages: [java]
+    cwe: CWE-204
+    owasp: "A07:2021"
+    message: "Login / reset handler returns a message that reveals whether the account exists (user enumeration, heuristic)"
+    fix: "Return one generic message (\"invalid credentials\") for unknown users and wrong passwords alike."
+    route:
+      path-matches: 'login|log-in|sign-?in(?!g)|forgot|reset|recover'
+      handler-contains:
+        - '"$MSG"'
+    constraints:
+      - { metavar: MSG, matches: '([Uu]ser|[Aa]ccount|[Ee]-?mail|[Uu]sername|[Ll]ogin)[^"''`]{0,24}([Nn]ot [Ff]ound|[Dd]oes(n''t| not) [Ee]xist|[Nn]ot [Rr]egistered|[Nn]ot [Ee]xist)|[Nn]o [Ss]uch ([Uu]ser|[Aa]ccount)|[Uu]nknown ([Uu]ser|[Ee]-?mail|[Aa]ccount|[Uu]sername)|[Ii]nvalid [Uu]sername(?! or)|[Nn]o [Aa]ccount' }
+  - id: java.toctou-file
+    severity: low
+    languages: [java]
+    cwe: CWE-367
+    owasp: "A04:2021"
+    message: "File is checked, then used by path in the same function (check-then-use race, TOCTOU)"
+    fix: "Open once and act on the handle (exclusive create flags: O_EXCL / 'x' / CreateNew), instead of checking the path first."
+    pattern-either:
+      - { pattern: 'new FileOutputStream($F, ...)' }
+      - { pattern: 'new FileWriter($F, ...)' }
+      - { pattern: 'new FileInputStream($F)' }
+      - { pattern: 'new FileReader($F)' }
+      - { pattern: '$F.delete()' }
+      - { pattern: '$F.renameTo($T)' }
+      # java.nio.file (phase 3): the same Path checked, then written / deleted.
+      - { pattern: 'Files.write($F, ...)' }
+      - { pattern: 'Files.writeString($F, ...)' }
+      - { pattern: 'Files.newOutputStream($F, ...)' }
+      - { pattern: 'Files.newBufferedWriter($F, ...)' }
+      - { pattern: 'Files.delete($F)' }
+      - { pattern: 'Files.move($F, ...)' }
+      - { pattern: 'java.nio.file.Files.write($F, ...)' }
+      - { pattern: 'java.nio.file.Files.writeString($F, ...)' }
+      - { pattern: 'java.nio.file.Files.newOutputStream($F, ...)' }
+      - { pattern: 'java.nio.file.Files.delete($F)' }
+    function-contains:
+      - '$F.exists()'
+      - '$F.isFile()'
+      - '$F.canWrite()'
+      - '$F.canRead()'
+      - 'Files.exists($F, ...)'
+      - 'Files.notExists($F, ...)'
+      - 'Files.isRegularFile($F, ...)'
+      - 'Files.isWritable($F)'
+      - 'java.nio.file.Files.exists($F, ...)'
+      - 'java.nio.file.Files.notExists($F, ...)'
+      - 'java.nio.file.Files.isRegularFile($F, ...)'
+  - id: java.unkeyed-header-reflection
+    severity: low
+    languages: [java]
+    cwe: CWE-444
+    owasp: "A05:2021"
+    message: "An unkeyed forwarding header (X-Forwarded-Host, X-Original-URL...) is reflected into the response (cache poisoning / link poisoning)"
+    fix: "Build absolute URLs from configuration, not request headers; strip or allow-list forwarding headers at the proxy."
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: 'request.getHeader("X-Forwarded-Host")' }
+        - { pattern: 'request.getHeader("x-forwarded-host")' }
+        - { pattern: 'request.getHeader("X-Forwarded-Proto")' }
+        - { pattern: 'request.getHeader("x-forwarded-proto")' }
+        - { pattern: 'request.getHeader("X-Forwarded-Prefix")' }
+        - { pattern: 'request.getHeader("x-forwarded-prefix")' }
+        - { pattern: 'request.getHeader("X-Original-URL")' }
+        - { pattern: 'request.getHeader("x-original-url")' }
+        - { pattern: 'request.getHeader("X-Rewrite-URL")' }
+        - { pattern: 'request.getHeader("x-rewrite-url")' }
+        - { pattern: 'request.getHeader("X-Host")' }
+        - { pattern: 'request.getHeader("x-host")' }
+        - { pattern: 'request.getHeader("X-Forwarded-Server")' }
+        - { pattern: 'request.getHeader("x-forwarded-server")' }
+      sinks:
+        - { pattern: '$R.sendRedirect($DATA)' }
+        - { pattern: '$R.setHeader($N, $DATA)' }
+        - { pattern: '$R.addHeader($N, $DATA)' }
+        - { pattern: '$R.getWriter().write($DATA)' }
+        - { pattern: '$R.getWriter().print($DATA)' }
+        - { pattern: '$R.getWriter().println($DATA)' }
+  - id: java.zip-slip
+    severity: high
+    languages: [java]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Resolve the target path, canonicalise it and verify it stays under the extraction directory before writing; reject entries that escape it."
+    # Sources are the entry-producing calls; the name reaches the sink through the entry variable.
+    inherit-sources: false
+    function-not-contains:
+      - '$X.startsWith($Y)'
+      - '$X.startsWith($Y, ...)'
+    taint:
+      sources:
+        - { pattern: '$Z.getNextEntry()' }
+        - { pattern: '$Z.getNextJarEntry()' }
+        - { pattern: '$Z.getNextTarEntry()' }
+        - { pattern: '$Z.getNextZipEntry()' }
+        - { pattern: '$Z.getEntry($N)' }
+        - { pattern: '$Z.entries().nextElement()' }
+      sinks:
+        - { pattern: 'new File($D, $DATA)' }
+        - { pattern: 'new java.io.File($D, $DATA)' }
+        - { pattern: '$D.resolve($DATA)' }
+        - { pattern: 'Paths.get($D, $DATA, ...)' }
+        - { pattern: 'new FileOutputStream($DATA, ...)' }
+        - { pattern: 'Files.copy($S, $DATA, ...)' }
+        - { pattern: 'Files.newOutputStream($DATA, ...)' }
+  - id: java.sql-injection-stored
+    severity: medium
+    languages: [java]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: "A value read back from the database is concatenated into SQL (second-order SQL injection; heuristic: every stored value is treated as untrusted)"
+    fix: "Bind stored values as query parameters too; validate identifiers (table / column names) against a strict allow-list before building SQL."
+    inherit-sources: false
+    function-not-contains:
+      - '$P.matcher($X).matches()'
+      - '$X.matches($RE)'
+    # $JDBC sinks (queryFor*/update/batchUpdate) are generic method names on an
+    # unknown receiver type; only a receiver NAMED like a JdbcTemplate counts
+    # (Signature.update(...) in WebGoat CryptoUtil is not SQL). A constraint on a
+    # metavar a sink does not bind passes vacuously, so the other sinks are
+    # unaffected (filters.ts).
+    # $STMT.execute* are generic names: a GraphQL / schema executor is not a statement.
+    constraints:
+      # FP tuning R2: the receiver's LAST name is a JdbcTemplate one — `templateHandlers` /
+      # `restTemplate` / `transactionTemplate` update(...) is not SQL. The name may be a
+      # getter call (`factory.getJdbcTemplate(ds)`), a cast (`((JdbcTemplate) bean)`), or be
+      # followed by a lookup (`jdbcTemplates.get("main")`, `jdbcs[0]`) (review I3).
+      - { metavar: JDBC, matches: '(?<![\w$])(?:\(\s*(?:[\w$]+\.)*\w*[Jj][Dd][Bb][Cc]\w*\s*\)\s*[\w$]+\s*\)|(?:\w*[Jj][Dd][Bb][Cc]\w*|(?!(?:[Rr]est|[Tt]ransaction|[Mm]ongo|[Rr]eactiveMongo|[Rr]edis|[Ss]tringRedis|[Kk]afka|[Jj]ms|[Rr]abbit|[Aa]mqp|[Ee]lasticsearch|[Rr]etry|[Ww]eb[Ss]ervice)Template(?![\w$]))\w*[Tt]emplate)(?:\s*\([^()]*\))?)(?:\s*(?:\.\s*get\s*\([^()]*\)|\[[^\]]*\]))*\s*$' }
+      # SQL text is never a lambda, a method reference or a command object.
+      - { metavar: DATA, not-shape: [function, object] }
+      - { metavar: STMT, matches: "^(?!.*([Gg]raph[Qq][Ll]|[Gg]ql|[Ss]chema))" }
+    taint:
+      # FP tuning R4: every stored-data lookup (`repo.findByCode(c)`, `jdbc.query(...)`) is stored data —
+      # the second-order half of java.sql-injection's `lookups: clean`.
+      lookups: source
+      sources:
+        - { pattern: 'rs.getString(...)' }
+        - { pattern: 'resultSet.getString(...)' }
+        - { pattern: 'rs.getObject(...)' }
+        - { pattern: 'resultSet.getObject(...)' }
+        - { pattern: '$JDBC.queryForObject(...)' }
+        - { pattern: '$JDBC.queryForList(...)' }
+        - { pattern: '$REPO.findById(...)' }
+        - { pattern: '$REPO.getById(...)' }
+        - { pattern: '$REPO.getReferenceById(...)' }
+        - { pattern: '$EM.find(...)' }
+      sinks:
+        - { pattern: "$STMT.executeQuery($DATA)" }
+        - { pattern: "$STMT.execute($DATA)" }
+        - { pattern: "$STMT.executeUpdate($DATA)" }
+        - { pattern: "$CONN.prepareStatement($DATA, ...)" }
+        - { pattern: "$EM.createNativeQuery($DATA, ...)" }
+        - { pattern: "$EM.createQuery($DATA, ...)" }
+        - { pattern: "$JDBC.queryForList($DATA, ...)" }
+        - { pattern: "$JDBC.queryForObject($DATA, ...)" }
+        - { pattern: "$JDBC.queryForMap($DATA, ...)" }
+        - { pattern: "$JDBC.update($DATA, ...)" }
+        - { pattern: "$JDBC.batchUpdate($DATA, ...)" }
+  - id: java.connection-string-injection
+    severity: high
+    languages: [java]
+    cwe: CWE-99
+    owasp: "A03:2021"
+    message: "User-controlled data selects the database connection string or host (connection-string injection)"
+    fix: "Take connection strings from configuration or the environment; never build them from request data (allow-list any user-selectable target)."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: 'DriverManager.getConnection($DATA, ...)' }
+        - { pattern: '$DS.setUrl($DATA)' }
+        - { pattern: '$DS.setJdbcUrl($DATA)' }
+        - { pattern: '$DS.setServerName($DATA)' }
+        # MongoDB Java driver connection URIs.
+        - { pattern: 'MongoClients.create($DATA, ...)' }
+        - { pattern: 'new ConnectionString($DATA)' }
+        - { pattern: 'new MongoClientURI($DATA, ...)' }
+  - id: java.csrf-missing
+    severity: medium
+    languages: [java]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "State-changing route in a framework without built-in CSRF protection has no CSRF guard and the project installs none (heuristic)"
+    fix: "Use Spring Security (CSRF protection is on by default) or check a synchronizer token on every state-changing request of a session-authenticated app."
+    group:
+      by: project
+      title: "No global CSRF protection: state-changing routes validate no token"
+    route:
+      # Spring only (the phase-5 JAX-RS / servlet routes are not included): servlet CSRF was
+      # ruled na in phase 2, and on OWASP Benchmark every @WebServlet doPost would report
+      # (2740 findings) — a scope expansion to decide separately, not a side effect.
+      frameworks: [spring]
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|signin|sign-in|webhooks?|callback'
+      requires-guard: 'csrf|xsrf'
+    # CSRF needs an ambient credential: only a session-using project is exposed.
+    if-project-contains:
+      - '$R.getSession(...)'
+    unless-project-contains:
+      - '$H.authorizeHttpRequests(...)'
+      - '$H.authorizeRequests(...)'
+      - '$H.authorizeExchange(...)'
+      - '$H.csrf(...)'
+  - id: java.mass-assignment
+    severity: medium
+    languages: [java]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: "A request-bound entity (@RequestBody) is persisted as-is (mass assignment)"
+    fix: "Bind a DTO holding only the client-settable fields and copy them onto the entity."
+    pattern-either:
+      - { pattern: '$R.save($P)' }
+      - { pattern: '$R.saveAndFlush($P)' }
+      - { pattern: '$EM.persist($P)' }
+      - { pattern: '$EM.merge($P)' }
+    # The saved object IS the handler's @RequestBody parameter (Plan 9 declaration patterns).
+    pattern-inside:
+      - '@... $RT $M(@... @RequestBody @... $T $P) { ... }'
+      - '@... $RT $M(@... $T1 $P1, @... @RequestBody @... $T $P) { ... }'
+      - '@... $RT $M(@... @RequestBody @... $T $P, @... $T1 $P1) { ... }'
+      - '@... $RT $M(@... $T1 $P1, @... $T2 $P2, @... @RequestBody @... $T $P) { ... }'
+      - '@... $RT $M(@... $T1 $P1, @... @RequestBody @... $T $P, @... $T2 $P2) { ... }'
+      - '@... $RT $M(@... @RequestBody @... $T $P, @... $T1 $P1, @... $T2 $P2) { ... }'
+    constraints:
+      # A DTO / request / command type is the fix, not the finding.
+      - { metavar: T, matches: '^(?!.*(Dto|DTO|Request|Command|Form|Input|Payload|Params)$)' }
+  - id: java.entity-exposure
+    severity: low
+    languages: [java]
+    cwe: CWE-213
+    owasp: "A01:2021"
+    message: "Handler returns a persistence object directly instead of a response DTO (excessive data exposure, heuristic)"
+    fix: "Map the entity to a response DTO that carries only the fields the client needs."
+    route:
+      handler-contains:
+        - 'return $R.findAll();'
+        - 'return $R.findById($ID);'
+        - 'return $R.findById($ID).orElseThrow(...);'
+        - 'return $R.findById($ID).get();'
+        - 'return ResponseEntity.ok($R.findAll());'
+        - 'return ResponseEntity.ok($R.findById($ID));'
+        # JPA EntityManager (phase 3): only a receiver NAMED like one ($EM).
+        - 'return $EM.find($C, $ID);'
+        - 'return $EM.createQuery(...).getResultList();'
+        - 'return $EM.createQuery(...).getSingleResult();'
+        - 'return ResponseEntity.ok($EM.find($C, $ID));'
+      handler-not-contains:
+        - '$MAPPER.map(...)'
+        - '$S.stream().map(...)'
+        - '$T.from(...)'
+    constraints:
+      - { metavar: EM, matches: '^(this\.)?(em|entityManager|[a-z]\w*EntityManager)$' }
+  - id: java.sensitive-field-serialized
+    severity: medium
+    languages: [java]
+    cwe: CWE-200
+    owasp: "A01:2021"
+    message: "A model field holding a secret (password, token, API key, SSN, PIN) is serialized to clients: it carries no serializer-exclusion marker (heuristic)"
+    fix: "Exclude the field from serialization (@JsonIgnore, [JsonIgnore], json:\"-\", $hidden, select: false) or keep it off response models."
+    pattern-either:
+      - { pattern: '@... private $T $F;' }
+      - { pattern: '@... protected $T $F;' }
+    pattern-not: '@... @JsonIgnore @... $T $F;'
+    # A field has no enclosing function, so this looks at the whole file: a persistence entity.
+    function-contains:
+      - '@Entity'
+      - '@Document'
+      - '@Document(...)'
+      - '@Table(...)'
+    constraints:
+      - { metavar: F, matches: '^(?:[Pp]assword(?:_?[Hh]ash|_?[Ss]alt)?|(?:hashed_|Hashed)[Pp]assword|[Ss]ecret|[Aa]pi_?[Kk]ey|[Ss]sn|SSN|[Pp]in|PIN)$' }
+  - id: java.file-inclusion
+    severity: critical
+    languages: [java]
+    cwe: CWE-98
+    owasp: "A03:2021"
+    message: User-controlled data selects a server resource to include or forward to (file inclusion)
+    fix: Map the user's choice to a fixed allowlist of views; never pass request data to getRequestDispatcher.
+    taint:
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$R.getRequestDispatcher($DATA)" }
+        # Spring MVC view name (phase 3): the view resolver loads the named
+        # template, so a request-built name picks the file (and, with Thymeleaf
+        # fragment expressions, evaluates it).
+        - { pattern: "new ModelAndView($DATA, ...)" }
+        - { pattern: "$MAV.setViewName($DATA)" }
+        # A handler returning a view path built from request data ("user/" + lang):
+        # the literal prefix must look like a template directory ($VDIR), so a
+        # REST body ("Hello " + name) or a "redirect:" target is not a view.
+        # Fix pass: nor is the String a @ResponseBody handler or a
+        # @RestController returns (judged per file: one controller per file).
+        - pattern: "return $VDIR + $DATA;"
+          function-not-contains: ["@ResponseBody"]
+          file-not-contains: ["@RestController"]
+        - pattern: "return $VDIR + $DATA + $VSUF;"
+          function-not-contains: ["@ResponseBody"]
+          file-not-contains: ["@RestController"]
+    constraints:
+      # "redirect:" / "forward:" targets are open-redirect, not view lookups.
+      - { metavar: DATA, matches: '^(?!"(redirect|forward):)' }
+      - { metavar: VDIR, matches: '^"[A-Za-z_][\w-]*(/[\w-]+)*/"$' }
+  - id: java.unsafe-memory
+    severity: medium
+    languages: [java]
+    cwe: CWE-787
+    owasp: "A04:2021"
+    message: "Memory is read, written or allocated through sun.misc.Unsafe with a request-controlled size or address"
+    fix: "Do not use Unsafe with request-derived values; bounds-check and prefer ByteBuffer."
+    constraints:
+      - { metavar: U, matches: "([Uu]nsafe|UNSAFE)" }
+    taint:
+      # Sizes and addresses are typed scalars: keep them as sources (FP tuning R1).
+      scalar-taint: true
+      sources:
+        # Spring-bound parameters (see java.cmd-injection).
+        - { param-annotation: RequestParam }
+        - { param-annotation: PathVariable }
+        - { param-annotation: RequestHeader }
+        - { param-annotation: RequestBody }
+        - { param-annotation: CookieValue }
+      sinks:
+        - { pattern: "$U.allocateMemory($DATA)" }
+        - { pattern: "$U.reallocateMemory($A, $DATA)" }
+        - { pattern: "$U.setMemory($A, $DATA, $V)" }
+        - { pattern: "$U.copyMemory($S, $D, $DATA)" }
+  - id: java.debug-enabled
+    severity: medium
+    languages: [java]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug mode is enabled in code (WebView remote debugging, Spring Security debug)"
+    fix: "Disable debug mode in production (drive it from BuildConfig.DEBUG / environment config)."
+    pattern-either:
+      - { pattern: "WebView.setWebContentsDebuggingEnabled(true)" }
+      - { pattern: "$W.debug(true)" }
+      - { pattern: "@EnableWebSecurity(debug = true)" }
+    constraints:
+      - { metavar: W, matches: "^web$" }
+  - id: java.autoescape-disabled
+    severity: low
+    languages: [java]
+    cwe: CWE-116
+    owasp: "A03:2021"
+    message: "Output auto-escaping is disabled in the template engine"
+    fix: "Keep auto-escaping on; escape explicitly (or sanitize) only where raw HTML is intended."
+    pattern-either:
+      - { pattern: "$C.setAutoEscapingPolicy(Configuration.DISABLE_AUTO_ESCAPING_POLICY)" }
+      - { pattern: "$B.autoEscaping(false)" }
+  - id: java.webview-code-loading
+    severity: high
+    languages: [java]
+    cwe: CWE-749
+    owasp: "A03:2021"
+    message: User-controlled data reaches WebView code loading
+    fix: Never load user-derived URLs or scripts into a WebView; validate scheme and host.
+    # Own sources: Android intent data (the pack's shared sources are servlet requests).
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "getIntent().getStringExtra($X)" }
+        - { pattern: "getIntent().getData()" }
+        - { pattern: "getIntent().getDataString()" }
+        - { pattern: "$I.getStringExtra($X)" }
+        - { pattern: "$U.getQueryParameter($X)" }
+      sinks:
+        - { pattern: "$WV.loadUrl($DATA)" }
+        - { pattern: "$WV.evaluateJavascript($DATA, ...)" }
+  - id: java.plaintext-storage
+    severity: low
+    languages: [java]
+    cwe: CWE-312
+    owasp: "A02:2021"
+    message: A credential or secret is stored in plaintext client-side storage
+    fix: Do not persist secrets client-side; use platform secure storage (Keystore / EncryptedSharedPreferences).
+    pattern: "$ED.putString($K, $V)"
+    constraints:
+      # An in-memory Bundle is not storage — by type-ish name or by the usual
+      # Bundle / Intent receiver names (phase 0 review M7).
+      - { metavar: ED, matches: "^(?!.*[Bb]undle)(?!(outState|savedInstanceState|args|arguments|extras)$)" }
+      - { metavar: K, matches: "[\"'](?:[A-Za-z_]*)([Pp]ass(word|wd)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey|[Cc]redit_?[Cc]ard|[Ss]sn|[Cc]vv)[\"']" }
+  - id: java.unbounded-read
+    severity: low
+    languages: [java]
+    cwe: CWE-400
+    owasp: "A04:2021"
+    message: The whole request body is read into memory with no size limit
+    fix: "Bound the stream (BoundedInputStream / a Content-Length check) before reading it whole."
+    pattern-either:
+      - { pattern: "$R.getInputStream().readAllBytes()" }
+      - { pattern: "IOUtils.toByteArray($R.getInputStream())" }
+      - { pattern: "StreamUtils.copyToByteArray($R.getInputStream())" }
+      # Guava (phase 5).
+      - { pattern: "ByteStreams.toByteArray($R.getInputStream())" }
+    constraints:
+      # The request's own stream, not a file / classpath resource.
+      - { metavar: R, matches: "[Rr]eq(uest)?$" }
+    function-not-contains:
+      - "new BoundedInputStream(...)"
+      # A declared-length check before the read bounds it.
+      - "$R.getContentLength()"
+      - "$R.getContentLengthLong()"

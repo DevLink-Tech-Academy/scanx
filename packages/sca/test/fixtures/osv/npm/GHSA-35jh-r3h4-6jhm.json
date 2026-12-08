@@ -1,0 +1,42 @@
+{
+  "id": "GHSA-35jh-r3h4-6jhm",
+  "schema_version": "1.6.0",
+  "summary": "Command Injection in lodash",
+  "aliases": [
+    "CVE-2021-23337"
+  ],
+  "severity": [
+    {
+      "type": "CVSS_V3",
+      "score": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"
+    }
+  ],
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "npm",
+        "name": "lodash"
+      },
+      "ranges": [
+        {
+          "type": "SEMVER",
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "4.17.21"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "database_specific": {
+    "cwe_ids": [
+      "CWE-77",
+      "CWE-94"
+    ],
+    "severity": "HIGH"
+  }
+}

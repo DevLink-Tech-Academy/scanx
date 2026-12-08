@@ -1,0 +1,4948 @@
+# Family registry (Plan 14). Data only: the parity test (packages/cli/test/parity.test.ts)
+# checks it against the shipped packs and scripts/gen-coverage.mjs renders docs/coverage.md from it.
+# A cell is { rules: [ids] }, { na: reason } or { todo: reason }.
+items:
+  - items: 1, 5
+    category: Command / OS command injection
+    disposition: A
+    families:
+      - cmd-injection
+    config: []
+    extra: []
+    evidence: DVWA, DVNA, PyGoat, Benchmark, RailsGoat
+    limit: ""
+  - items: 2, 73, 74
+    category: Code injection, dynamic code execution, sandbox escape
+    disposition: A
+    families:
+      - code-injection
+      - webview-code-loading
+    config: []
+    extra: []
+    evidence: PyGoat, Benchmark, Juice Shop
+    limit: Sandbox escape is reported as code injection into the evaluator (vm / ScriptEngine / exec).
+  - items: "3"
+    category: SQL injection (incl. second order and connection strings)
+    disposition: A
+    families:
+      - sql-injection
+      - sql-injection-stored
+      - connection-string-injection
+    config: []
+    extra: []
+    evidence: WebGoat, govwa, DVWA, Juice Shop, DVNA, PyGoat, Benchmark, RailsGoat
+    limit: "Second order: every value read back from the database is treated as untrusted (heuristic, `sql-injection-stored`); an identifier allow-list check in the function silences it. Generic ORM / driver methods are gated by receiver name (a Dapper or gorm handle under an unusual name is missed); Kotlin Exposed's bare `exec(...)` is matched only as a direct statement of `transaction { }` and reported at that line."
+  - items: "4"
+    category: NoSQL injection
+    disposition: A
+    families:
+      - nosql-injection
+    config: []
+    extra: []
+    evidence: Juice Shop
+    limit: "Generic query methods are gated by receiver name: a KMongo collection held in a variable not named like one (`users.find(json)`), or a go-redis client not named redis / rdb / rc, is missed."
+  - items: "6"
+    category: LDAP injection
+    disposition: A
+    families:
+      - ldap-injection
+    config: []
+    extra: []
+    evidence: Benchmark
+    limit: ""
+  - items: "7"
+    category: XPath injection
+    disposition: A
+    families:
+      - xpath-injection
+    config: []
+    extra: []
+    evidence: Benchmark
+    limit: ""
+  - items: "8"
+    category: Server-side template injection
+    disposition: A
+    families:
+      - template-injection
+    config: []
+    extra: []
+    evidence: Juice Shop
+    limit: ""
+  - items: "9"
+    category: Expression-language injection
+    disposition: A
+    families:
+      - el-injection
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: SpEL / OGNL / MVEL (JVM), Dynamic LINQ (C#), govaluate / expr (Go), Symfony ExpressionLanguage (PHP), expr-eval / mathjs (JS); Python's expression evaluation is eval / exec (py.code-injection). C# reports DynamicExpressionParser and the DynamicQueryableExtensions static forms only — q.Where(userString) cannot be told from typed LINQ without types.
+  - items: 10, 52
+    category: XSS (reflected, stored, DOM)
+    disposition: A
+    families:
+      - xss
+    config: []
+    extra: []
+    evidence: govwa, Benchmark, Juice Shop, RailsGoat
+    limit: Stored XSS is found where the stored value's read is a declared source.
+  - items: "11"
+    category: CSRF
+    disposition: B + C (H)
+    families:
+      - csrf-disabled
+      - csrf-missing
+    config: []
+    extra: []
+    evidence: PyGoat, NodeGoat, govwa, Juice Shop, DVNA
+    limit: "Missing-CSRF is a route heuristic in every language: C# only in a cookie-authenticated project without a global antiforgery filter, Java / Kotlin only with sessions and no Spring Security, PHP as a request-driven SQL write without a token check. Go chi inline-middleware registrations (r.With(mw).Post(...)) are not modelled as routes."
+  - items: "12"
+    category: Open redirect
+    disposition: A
+    families:
+      - open-redirect
+    config: []
+    extra: []
+    evidence: WebGoat, DVNA, Benchmark, RailsGoat
+    limit: ""
+  - items: "13"
+    category: Clickjacking
+    disposition: B
+    families:
+      - clickjacking-disabled
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: An absent frame-options header has no reliable in-code signal; only disabling it is reported.
+  - items: "14"
+    category: SSRF
+    disposition: A
+    families:
+      - ssrf
+    config: []
+    extra: []
+    evidence: WebGoat, Juice Shop, PyGoat
+    limit: "Generic client verbs (get / post / GetAsync / request) are gated by unambiguous HTTP-client names or an in-place constructor: a client held in a bare `client` / `session` / `http` variable (shared with cache, ORM and gRPC clients) is missed; Flurl's generic verbs need a URL-shaped receiver (new Url(...) or a builder call)."
+  - items: "15"
+    category: XXE
+    disposition: A + B
+    families:
+      - xxe-enabled
+    config: []
+    extra: []
+    evidence: Benchmark, DVNA, PyGoat
+    limit: ""
+  - items: 16, 57, 72
+    category: Insecure deserialization (incl. YAML, polymorphic JSON)
+    disposition: A + B
+    families:
+      - deserialization
+      - unsafe-yaml-load
+      - polymorphic-json
+    config: []
+    extra: []
+    evidence: WebGoat, PyGoat, Benchmark, RailsGoat
+    limit: ""
+  - items: "17"
+    category: Path traversal
+    disposition: A
+    families:
+      - path-traversal
+    config: []
+    extra: []
+    evidence: WebGoat, Juice Shop, PyGoat, Benchmark, RailsGoat
+    limit: "JS: a bare readFile / createReadStream / unlink call is the fs one only when the same file imports that name from fs (an aliased import is not followed). Python: a pathlib read is silenced by a resolve() plus a prefix / is_relative_to check on the same path in the function (syntax only, not the branch)."
+  - items: "18"
+    category: File inclusion (LFI / RFI)
+    disposition: A
+    families:
+      - file-inclusion
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: "Java: a String returned as a view name is judged per file — a file with a @RestController, or a @ResponseBody handler, is not a view lookup."
+  - items: "19"
+    category: Arbitrary file upload
+    disposition: A
+    families:
+      - file-upload-path
+    config: []
+    extra: []
+    evidence: WebGoat, RailsGoat
+    limit: ""
+  - items: "20"
+    category: Arbitrary file write
+    disposition: A
+    families:
+      - file-write
+    config: []
+    extra: []
+    evidence: Juice Shop, Benchmark
+    limit: ""
+  - items: "21"
+    category: Temporary file misuse
+    disposition: B
+    families:
+      - insecure-tempfile
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: ""
+  - items: "22"
+    category: Zip slip
+    disposition: A
+    families:
+      - zip-slip
+    config: []
+    extra: []
+    evidence: Juice Shop
+    limit: Silenced by any containment check (startsWith / commonpath / HasPrefix) in the function.
+  - items: "23"
+    category: Weak hashing (MD5 / SHA-1)
+    disposition: B
+    families:
+      - weak-hash-md5
+      - weak-hash-sha1
+    config: []
+    extra: []
+    evidence: Juice Shop, PyGoat, Benchmark, RailsGoat
+    limit: ""
+  - items: "24"
+    category: Weak encryption / insecure cipher
+    disposition: B
+    families:
+      - weak-cipher
+    config: []
+    extra: []
+    evidence: Benchmark
+    limit: ""
+  - items: "25"
+    category: Hard-coded secrets
+    disposition: B + D + secrets analyzer
+    families:
+      - hardcoded-credential
+    config:
+      - iac.secret-in-config
+    extra: []
+    evidence: NodeGoat, WebGoat, WebGoat.NET, PyGoat, govwa, RailsGoat
+    limit: Also the language-agnostic secrets analyzer (token regexes + entropy).
+  - items: "26"
+    category: Insecure randomness
+    disposition: B (H)
+    families:
+      - insecure-random
+    config: []
+    extra: []
+    evidence: WebGoat, PyGoat, Benchmark
+    limit: Reported in security-named functions (token / password / nonce / key...) to keep noise down.
+  - items: "27"
+    category: JWT misuse
+    disposition: B + C
+    families:
+      - jwt-unverified
+    config: []
+    extra: []
+    evidence: WebGoat
+    limit: "Verification / validation is looked for in the same function (PHP lcobucci assert / validate, Python Authlib claims.validate(), Go jwx key options, Java Auth0 verify): one done in a helper method is not seen. C# ReadJwtToken is not reported in a file with [Authorize] or AddJwtBearer, or on a token from GetTokenAsync."
+  - items: "28"
+    category: Broken authentication
+    disposition: B + C (H)
+    families:
+      - plaintext-password-compare
+      - route-unauthenticated
+    config: []
+    extra: []
+    evidence: PyGoat
+    limit: "Route rules recognise guards by name, not by what they do. Symfony security.yaml `access_control`, JAX-RS interface annotations / ContainerRequestFilters and Django urls.py are not read."
+  - items: "29"
+    category: Broken authorization
+    disposition: C (H)
+    families:
+      - route-missing-authz
+    config: []
+    extra: []
+    evidence: PyGoat
+    limit: "Guard-name heuristic; a globally installed guard silences the rule project-wide (a Fastify addHook inside an encapsulated plugin counts as global). Slim `->add(X)` guards by the added middleware class / variable name. Symfony: the firewall `access_control` in security.yaml is not seen (project vetoes are judged over code files only), and #[Route] is recognised by attribute name. Django views are routed by view name (urls.py is not read; a class-based view's post method is not routed). JAX-RS: annotations on a resource interface and a global ContainerRequestFilter are not read."
+  - items: "30"
+    category: Session management
+    disposition: B + C + D (H)
+    families:
+      - insecure-cookie
+      - session-fixation
+    config:
+      - iac.aspnet-config
+      - iac.java-webxml
+    extra: []
+    evidence: WebGoat, govwa, Juice Shop, DVNA, PyGoat, Benchmark, RailsGoat
+    limit: Cookies with HttpOnly / Secure turned off or left at the framework's insecure default; web.config and web.xml cookie settings.
+  - items: 31, 66
+    category: Insecure HTTP / TLS misconfiguration
+    disposition: B + D
+    families:
+      - cleartext-http
+      - weak-tls-version
+    config:
+      - iac.tls-config
+    extra: []
+    evidence: RailsGoat
+    limit: ""
+  - items: "32"
+    category: Host header injection
+    disposition: A
+    families:
+      - host-header-injection
+    config: []
+    extra: []
+    evidence: RailsGoat
+    limit: ""
+  - items: 33, 49
+    category: Header injection / response splitting
+    disposition: A
+    families:
+      - header-injection
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: ""
+  - items: "34"
+    category: Mass assignment
+    disposition: A / B
+    families:
+      - mass-assignment
+    config: []
+    extra: []
+    evidence: WebGoat, RailsGoat
+    limit: "Java / Kotlin: a @RequestBody entity (not a *Dto / *Request / *Command type) saved as-is; Go: a decoded request body persisted. Spring @ModelAttribute binding still needs type information. PHP: an empty `$guarded` is reported on the model declaration alone (declaration-level heuristic). C#: EF Core SetValues only inside an [HttpPost] / [HttpPut] / [HttpPatch] action (a Razor PageModel handler without one is missed)."
+  - items: "35"
+    category: Input validation failures
+    disposition: H
+    families:
+      - regex-injection
+      - format-string
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: "Not one defect class: covered by the specific sinks; the two shipped rules are the unescaped-regex and format-string cases."
+  - items: "36"
+    category: Output encoding / auto-escaping disabled
+    disposition: A + B
+    families:
+      - autoescape-disabled
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: ""
+  - items: "37"
+    category: Security misconfiguration
+    disposition: B + D
+    families:
+      - debug-enabled
+      - permissive-hosts
+    config:
+      - iac.debug-config
+      - iac.allowed-hosts-wildcard
+      - iac.aspnet-config
+      - iac.android-manifest
+    extra: []
+    evidence: PyGoat, RailsGoat
+    limit: "application*.properties, web.config, web.xml and AndroidManifest.xml are scanned; nginx / Apache config is not. Go: the `net/http/pprof` import is matched as its path literal (any such string in code matches). PHP: `debug => true` only in a returned (config) array."
+  - items: "38"
+    category: CORS misconfiguration
+    disposition: A + B + D
+    families:
+      - cors-permissive
+      - cors-reflection
+    config:
+      - iac.cors-config
+    extra: []
+    evidence: govwa
+    limit: ""
+  - items: "39"
+    category: Debug / stack-trace exposure
+    disposition: A / B / D
+    families:
+      - stacktrace-exposure
+    config:
+      - iac.debug-config
+      - iac.aspnet-config
+    extra: []
+    evidence: fixtures only
+    limit: In code, and in config (include-stacktrace, customErrors Off, debug compilation).
+  - items: "40"
+    category: Sensitive data exposure (logs, API responses, serialized models)
+    disposition: A + B + C (H)
+    families:
+      - sensitive-log
+      - entity-exposure
+      - sensitive-field-serialized
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: "Sensitive values are recognised by name (password / token / ssn / card number...), as request fields and as model properties; API responses: a persistence object returned directly instead of a DTO (Go net/http: encoded onto a ResponseWriter-named writer). TypeORM: one secret column with select: false in an entity silences its other secret columns (the exclusion is not tied to the reported field). DRF: any Meta.extra_kwargs silences the serializer."
+  - items: "41"
+    category: Dependency vulnerabilities
+    disposition: E
+    families: []
+    config: []
+    extra:
+      - "`sca` (sca.npm / pypi / go / packagist / maven / nuget)"
+    evidence: fixtures only
+    limit: "Offline OSV matching after `scanx sca update`; off until sca.enabled (or --analyzers sca). NuGet: packages.lock.json, else .csproj PackageReference / Directory.Packages.props / packages.config. Pinned versions only: package-lock v2/v3 (v1 unsupported), exact requirements pins (-r / -c followed), pom.xml declared versions (no parent / BOM / transitive resolution), go.mod after replace directives (the Go standard library is not checked). Severity: CVSS v3, else the database label, else medium; malicious-package (MAL-) records are critical. Aliased records (PYSEC / GHSA / GO) are one finding."
+  - items: "42"
+    category: Unsafe reflection
+    disposition: A
+    families:
+      - unsafe-reflection
+    config: []
+    extra: []
+    evidence: RailsGoat
+    limit: "PHP: an in_array allow-list on the same name in the function is a guard; a dispatch-map lookup (`$handlers[$name] ?? 'default'`) is not recognised."
+  - items: 43, 46
+    category: Race conditions / TOCTOU
+    disposition: C (H)
+    families:
+      - toctou-file
+    config: []
+    extra: []
+    evidence: WebGoat.NET, Juice Shop, PyGoat
+    limit: Check and use in one function on the same path; order is not enforced; general races are not detectable.
+  - items: "44"
+    category: Memory corruption
+    disposition: B
+    families:
+      - unsafe-memory
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: "Only the escape hatches of memory-safe runtimes: Go unsafe, C# unsafe / Marshal, Python ctypes, Java / Kotlin sun.misc.Unsafe, PHP FFI; Buffer.allocUnsafe is js.tainted-allocation."
+  - items: "45"
+    category: Business logic flaws
+    disposition: X
+    families: []
+    config: []
+    extra: []
+    evidence: —
+    limit: Requires the application's intent; not detectable from source.
+  - items: "47"
+    category: Cache poisoning
+    disposition: A (H)
+    families:
+      - unkeyed-header-reflection
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: Unkeyed forwarding headers reflected into responses; the cache key itself is infrastructure.
+  - items: "48"
+    category: HTTP request smuggling
+    disposition: X
+    families: []
+    config: []
+    extra: []
+    evidence: —
+    limit: A proxy / server behaviour; proxy config (nginx / haproxy) has no vendored grammar.
+  - items: "50"
+    category: Web cache deception
+    disposition: X
+    families: []
+    config: []
+    extra: []
+    evidence: —
+    limit: Routing plus CDN configuration; not in application source.
+  - items: "51"
+    category: Prototype pollution
+    disposition: A
+    families:
+      - prototype-pollution
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: JavaScript only.
+  - items: "53"
+    category: Client-side template injection
+    disposition: A
+    families:
+      - client-template-injection
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: JavaScript only.
+  - items: "54"
+    category: GraphQL injection / misconfiguration
+    disposition: A + B
+    families:
+      - graphql-injection
+    config: []
+    extra:
+      - "`graphql-introspection` (not shipped)"
+    evidence: fixtures only
+    limit: "Introspection / depth limits live in server setup objects with no stable in-code shape: graphql-introspection is not shipped."
+  - items: "55"
+    category: gRPC security misuse
+    disposition: B
+    families:
+      - grpc-insecure
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: "Java: a ServerBuilder.forPort is reported unless the same method configures TLS (useTransportSecurity / sslContext); TLS set in a helper method is not seen."
+  - items: "56"
+    category: WebSocket security
+    disposition: B + C + A
+    families:
+      - websocket-origin
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: WebSocket messages are taint sources for every injection rule.
+  - items: "58"
+    category: ReDoS
+    disposition: B + A
+    families:
+      - redos
+      - regex-injection
+    config: []
+    extra: []
+    evidence: NodeGoat, RailsGoat
+    limit: Nested-quantifier heuristic on regex literals.
+  - items: "59"
+    category: Algorithmic complexity
+    disposition: A (H)
+    families:
+      - tainted-allocation
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: Tainted sizes / loop bounds / repeat counts.
+  - items: "60"
+    category: Resource exhaustion
+    disposition: A + C
+    families:
+      - tainted-allocation
+      - unbounded-read
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: "java.unbounded-read treats any getContentLength() / getContentLengthLong() call in the method as a size guard, even one that does not bound the read; chunked bodies report -1, so such a guard can still miss an unbounded read. go.unbounded-read is silenced project-wide by a router / server body limit (chi middleware.RequestSize, http.MaxBytesHandler)."
+  - items: "61"
+    category: Infinite loops / unbounded recursion
+    disposition: X (H part)
+    families:
+      - tainted-allocation
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: General termination is undecidable; tainted recursion depth / sizes only.
+  - items: "62"
+    category: IDOR
+    disposition: C (H)
+    families:
+      - idor-candidate
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: A record fetched, updated or deleted by a non-constant id with no ownership or permission check in the handler.
+  - items: "63"
+    category: Privilege escalation
+    disposition: A
+    families:
+      - role-from-request
+    config: []
+    extra: []
+    evidence: WebGoat, RailsGoat
+    limit: Roles / admin flags taken from the request.
+  - items: "64"
+    category: Multi-tenancy isolation
+    disposition: X (deferred)
+    families: []
+    config: []
+    extra: []
+    evidence: —
+    limit: Needs the application's tenant field; would be inert without configuration — not shipped.
+  - items: "65"
+    category: Improper certificate validation
+    disposition: B
+    families:
+      - cert-validation-disabled
+    config: []
+    extra: []
+    evidence: fixtures only
+    limit: ""
+  - items: "67"
+    category: Key management
+    disposition: B
+    families:
+      - hardcoded-crypto-key
+      - static-iv
+    config:
+      - iac.rails-secret
+    extra: []
+    evidence: Juice Shop, PyGoat, Benchmark, RailsGoat
+    limit: ""
+  - items: "68"
+    category: Insecure storage
+    disposition: A (H)
+    families:
+      - plaintext-storage
+    config:
+      - iac.android-manifest
+    extra: []
+    evidence: InsecureShop
+    limit: Sensitive values recognised by name; Android app-data backup (allowBackup) in the manifest.
+  - items: "69"
+    category: Backup exposure / public buckets
+    disposition: D
+    families: []
+    config:
+      - iac.public-bucket
+    extra: []
+    evidence: fixtures only
+    limit: CloudFormation (YAML / JSON); HCL / Terraform has no vendored grammar.
+  - items: "70"
+    category: Missing rate limiting
+    disposition: C (H)
+    families:
+      - rate-limit-missing
+    config: []
+    extra: []
+    evidence: NodeGoat, WebGoat, govwa, DVNA, PyGoat
+    limit: "Login / reset / OTP routes by path; limiters recognised by name. Global limiters (app.use(rateLimit()), a global ThrottlerGuard, Ktor install(RateLimit) { global }, django-axes, Laravel RateLimiter::for and the like) silence the rule project-wide."
+  - items: "71"
+    category: User enumeration
+    disposition: C (H)
+    families:
+      - user-enumeration
+    config: []
+    extra: []
+    evidence: PyGoat
+    limit: One account-existence message in a login / reset handler.
+  - items: "75"
+    category: Container escape
+    disposition: D
+    families: []
+    config:
+      - iac.container-privileged
+      - iac.container-root
+    extra: []
+    evidence: govwa, DVNA
+    limit: Kubernetes, docker-compose, Dockerfile (final stage).
+families:
+  - family: cmd-injection
+    title: Command / OS command injection
+    cwe:
+      - CWE-78
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.cmd-injection
+      java:
+        rules:
+          - java.cmd-injection
+      kt:
+        rules:
+          - kt.cmd-injection
+      py:
+        rules:
+          - py.cmd-injection
+      go:
+        rules:
+          - go.cmd-injection
+          - go.shell-injection
+      php:
+        rules:
+          - php.cmd-injection
+      cs:
+        rules:
+          - cs.cmd-injection
+      rb:
+        rules:
+          - rb.cmd-injection
+    depth:
+      js:
+        - target: child_process
+        - target: child_process spawn (shell)
+        - target: execa
+        - target: execa $`...` tagged template
+          na: execa's $`cmd ${x}` tagged template passes each ${} interpolation as ONE argv entry (escaped, no shell), so request data in it is not command injection; only execaCommand / execaCommandSync parse a built string (covered under execa) (final review M11)
+        - target: shelljs
+      java:
+        - target: Runtime.exec
+        - target: ProcessBuilder
+        - target: Apache Commons Exec
+      kt:
+        - target: Runtime.exec
+        - target: ProcessBuilder
+      py:
+        - target: os.system
+        - target: subprocess
+        - target: os.popen
+        - target: os.exec* / os.spawn*
+        - target: asyncio subprocess
+        - target: pexpect
+      go:
+        - target: os/exec
+        - target: os/exec CommandContext
+        - target: os.StartProcess / syscall.Exec
+      php:
+        - target: system
+        - target: exec / shell_exec / passthru
+        - target: proc_open / popen
+        - target: backtick operator
+        - target: Symfony Process
+        - target: Laravel Process
+      cs:
+        - target: System.Diagnostics.Process
+        - target: ProcessStartInfo
+        - target: CliWrap
+      rb:
+        - target: Kernel system / exec / spawn
+        - target: backticks / %x{}
+        - target: IO.popen
+        - target: Open3
+        - target: Process.spawn / PTY.spawn
+        - target: Kernel#open pipe
+  - family: code-injection
+    title: Code injection / eval / sandbox escape
+    cwe:
+      - CWE-94
+      - CWE-95
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.code-injection
+          - js.dynamic-code
+          - js.eval-injection
+      java:
+        rules:
+          - java.code-injection
+      kt:
+        rules:
+          - kt.code-injection
+      py:
+        rules:
+          - py.code-injection
+      go:
+        rules:
+          - go.code-injection
+      php:
+        rules:
+          - php.code-injection
+      cs:
+        rules:
+          - cs.code-injection
+      rb:
+        rules:
+          - rb.code-injection
+    depth:
+      js:
+        - target: eval
+        - target: Function constructor
+        - target: setTimeout / setInterval string
+        - target: node:vm
+        - target: vm2
+        - target: isolated-vm
+      java:
+        - target: javax.script ScriptEngine
+        - target: Groovy
+        - target: JShell
+        - target: BeanShell
+      kt:
+        - target: JSR-223 ScriptEngine
+        - target: GroovyShell
+      py:
+        - target: eval / exec
+        - target: compile
+        - target: PIL ImageMath
+        - target: pandas
+        - target: code
+      go:
+        - target: goja
+        - target: otto
+        - target: yaegi
+        - target: gopher-lua
+      php:
+        - target: eval
+        - target: assert
+        - target: create_function
+      cs:
+        - target: Roslyn CSharpScript
+        - target: DataTable.Compute
+        - target: CodeDOM
+        - target: Jint
+        - target: ClearScript
+      rb:
+        - target: eval
+        - target: class_eval / instance_eval / module_eval
+        - target: RubyVM::InstructionSequence
+  - family: sql-injection
+    title: SQL injection
+    cwe:
+      - CWE-89
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.sql-injection
+      java:
+        rules:
+          - java.sql-injection
+      kt:
+        rules:
+          - kt.sql-injection
+      py:
+        rules:
+          - py.sql-injection
+      go:
+        rules:
+          - go.sql-injection
+      php:
+        rules:
+          - php.sql-injection
+      cs:
+        rules:
+          - cs.sql-injection
+      rb:
+        rules:
+          - rb.sql-injection
+    depth:
+      js:
+        - target: mysql
+        - target: pg
+        - target: knex
+        - target: Sequelize
+        - target: Prisma
+        - target: TypeORM
+      java:
+        - target: JDBC
+        - target: Spring JdbcTemplate
+        - target: JPA / Hibernate
+        - target: MyBatis
+        - target: jOOQ
+        - target: MyBatis ${} in @Select / mapper XML
+          na: string substitution inside a MyBatis annotation or mapper XML needs a dedicated pattern rule (the taint rule sees no call); mapper XML files are not scanned (phase 1 partial, java agent)
+      kt:
+        - target: Android SQLiteDatabase
+        - target: JDBC
+        - target: JPA / Hibernate
+        - target: Spring JdbcTemplate
+        - target: Room
+        - target: Exposed
+      py:
+        - target: DB-API cursor
+        - target: SQLAlchemy
+        - target: Django ORM
+        - target: asyncpg
+        - target: Peewee
+        - target: pandas
+      go:
+        - target: database/sql
+        - target: gorm
+        - target: gorm query builder
+        - target: sqlx
+        - target: pgx
+      php:
+        - target: mysqli
+        - target: PDO
+        - target: Laravel DB
+        - target: Doctrine DBAL
+        - target: Doctrine ORM
+        - target: pgsql
+      cs:
+        - target: ADO.NET SqlClient
+        - target: EF Core
+        - target: Dapper
+        - target: Npgsql
+        - target: MySQL
+        - target: SQLite
+        - target: Razor view code
+      rb:
+        - target: ActiveRecord query methods
+        - target: ActiveRecord raw connection
+        - target: Arel.sql
+        - target: Sequel
+        - target: pg
+        - target: mysql2
+        - target: sqlite3
+  - family: sql-injection-stored
+    title: Second-order SQL injection (stored values, heuristic)
+    cwe:
+      - CWE-89
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.sql-injection-stored
+      java:
+        rules:
+          - java.sql-injection-stored
+      kt:
+        rules:
+          - kt.sql-injection-stored
+      py:
+        rules:
+          - py.sql-injection-stored
+      go:
+        rules:
+          - go.sql-injection-stored
+      php:
+        rules:
+          - php.sql-injection-stored
+      cs:
+        rules:
+          - cs.sql-injection-stored
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: Sequelize
+        - target: pg / mysql
+        - target: Prisma
+        - target: TypeORM
+      java:
+        - target: JDBC
+        - target: Spring JdbcTemplate
+        - target: JPA / Hibernate
+        - target: Spring Data repositories
+      kt:
+        - target: JDBC
+        - target: Spring JdbcTemplate
+      py:
+        - target: DB-API cursor
+        - target: Django ORM
+        - target: SQLAlchemy
+      go:
+        - target: database/sql
+        - target: gorm
+        - target: sqlx
+        - target: pgx
+      php:
+        - target: mysqli
+        - target: PDO
+        - target: Laravel Eloquent
+        - target: Doctrine DBAL
+      cs:
+        - target: ADO.NET DataReader
+        - target: EF Core / repository lookups
+        - target: Dapper
+  - family: connection-string-injection
+    title: Connection-string injection
+    cwe:
+      - CWE-99
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.connection-string-injection
+      java:
+        rules:
+          - java.connection-string-injection
+      kt:
+        rules:
+          - kt.connection-string-injection
+      py:
+        rules:
+          - py.connection-string-injection
+      go:
+        rules:
+          - go.connection-string-injection
+      php:
+        rules:
+          - php.connection-string-injection
+      cs:
+        rules:
+          - cs.connection-string-injection
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: mongoose
+        - target: mysql
+        - target: pg
+        - target: Sequelize
+        - target: MongoDB driver
+        - target: mysql2 / knex
+      java:
+        - target: JDBC DriverManager
+        - target: HikariCP
+        - target: Apache Commons DBCP
+        - target: MongoDB Java driver
+      kt:
+        - target: JDBC DriverManager
+        - target: HikariCP
+      py:
+        - target: psycopg2
+        - target: PyMySQL
+        - target: sqlite3
+        - target: SQLAlchemy
+        - target: pyodbc
+        - target: PyMongo
+      go:
+        - target: database/sql
+        - target: gorm
+        - target: pgx
+        - target: sqlx
+        - target: mongo-go-driver
+      php:
+        - target: PDO
+        - target: mysqli
+        - target: pgsql
+        - target: MongoDB client
+        - target: Doctrine DBAL
+      cs:
+        - target: SqlClient
+        - target: SqlConnectionStringBuilder
+        - target: Npgsql
+        - target: MySQL
+        - target: Oracle.ManagedDataAccess
+        - target: EF Core configuration
+  - family: nosql-injection
+    title: NoSQL injection
+    cwe:
+      - CWE-943
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.nosql-injection
+          - js.nosql-where-injection
+      java:
+        rules:
+          - java.nosql-injection
+      kt:
+        rules:
+          - kt.nosql-injection
+      py:
+        rules:
+          - py.nosql-injection
+      go:
+        rules:
+          - go.nosql-injection
+      php:
+        rules:
+          - php.nosql-injection
+      cs:
+        rules:
+          - cs.nosql-injection
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: Mongoose
+        - target: MongoDB driver
+        - target: $where operator
+        - target: Mongoose aggregate / $where()
+      java:
+        - target: Spring Data MongoDB
+        - target: MongoDB Java driver
+        - target: Elasticsearch
+        - target: Cassandra DataStax driver
+      kt:
+        - target: MongoDB Java driver
+        - target: Spring Data MongoDB
+        - target: KMongo
+      py:
+        - target: PyMongo
+        - target: Motor
+        - target: MongoEngine
+      go:
+        - target: mongo-go-driver
+        - target: go-redis
+      php:
+        - target: MongoDB PHP library
+        - target: ext-mongodb driver
+        - target: Laravel MongoDB
+          na: "mongodb/laravel-mongodb reuses Eloquent's API: Model::where($field, $request->input(...)) and whereRaw($filter) are syntactically identical to SQL Eloquent calls, where where() binds its value (safe) and whereRaw is already php.sql-injection's sink. Telling a MongoDB model apart needs the model's base class (MongoDB\\Laravel\\Eloquent\\Model) from another class/file; pattern-inside / function-contains stop at the enclosing function and if-project-contains is rule-wide (would gate every php.nosql-injection sink). A $M::where($F, $DATA) sink would flag every Eloquent where() with request data (the pack's own sql-injection fixture has such safe code), so it is not added."
+      cs:
+        - target: MongoDB.Driver
+        - target: Azure Cosmos DB
+        - target: RavenDB
+  - family: ldap-injection
+    title: LDAP injection
+    cwe:
+      - CWE-90
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.ldap-injection
+      java:
+        rules:
+          - java.ldap-injection
+      kt:
+        rules:
+          - kt.ldap-injection
+      py:
+        rules:
+          - py.ldap-injection
+      go:
+        rules:
+          - go.ldap-injection
+      php:
+        rules:
+          - php.ldap-injection
+      cs:
+        rules:
+          - cs.ldap-injection
+      rb:
+        rules:
+          - rb.ldap-injection
+    depth:
+      js:
+        - target: ldapjs
+        - target: ldapts
+        - target: activedirectory
+      java:
+        - target: JNDI DirContext
+        - target: Spring LDAP
+        - target: UnboundID LDAP SDK
+      kt:
+        - target: JNDI DirContext
+        - target: Spring LDAP
+        - target: UnboundID LDAP SDK
+      py:
+        - target: python-ldap
+        - target: ldap3
+      go:
+        - target: go-ldap
+      php:
+        - target: ext-ldap
+        - target: Symfony Ldap
+      cs:
+        - target: System.DirectoryServices
+        - target: System.DirectoryServices.Protocols
+        - target: Novell.Directory.Ldap
+      rb:
+        - target: net-ldap
+  - family: xpath-injection
+    title: XPath injection
+    cwe:
+      - CWE-643
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.xpath-injection
+      java:
+        rules:
+          - java.xpath-injection
+      kt:
+        rules:
+          - kt.xpath-injection
+      py:
+        rules:
+          - py.xpath-injection
+      go:
+        rules:
+          - go.xpath-injection
+      php:
+        rules:
+          - php.xpath-injection
+      cs:
+        rules:
+          - cs.xpath-injection
+      rb:
+        rules:
+          - rb.xpath-injection
+    depth:
+      js:
+        - target: xpath
+        - target: document.evaluate
+        - target: libxmljs
+        - target: fontoxpath
+      java:
+        - target: javax.xml.xpath
+        - target: dom4j
+      kt:
+        - target: javax.xml.xpath
+      py:
+        - target: lxml
+        - target: xml.etree.ElementTree
+      go:
+        - target: xmlquery
+        - target: htmlquery
+        - target: antchfx/xpath
+      php:
+        - target: DOMXPath
+        - target: SimpleXML xpath
+      cs:
+        - target: XmlDocument
+        - target: XPathNavigator
+        - target: LINQ to XML XPath
+      rb:
+        - target: Nokogiri
+        - target: REXML
+  - family: template-injection
+    title: Server-side template injection
+    cwe:
+      - CWE-1336
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.template-injection
+      java:
+        rules:
+          - java.template-injection
+      kt:
+        rules:
+          - kt.template-injection
+      py:
+        rules:
+          - py.template-injection
+      go:
+        rules:
+          - go.template-injection
+      php:
+        rules:
+          - php.template-injection
+      cs:
+        rules:
+          - cs.template-injection
+      rb:
+        rules:
+          - rb.template-injection
+    depth:
+      js:
+        - target: ejs
+        - target: pug
+        - target: Handlebars
+        - target: Nunjucks
+        - target: lodash.template
+        - target: Mustache
+      java:
+        - target: FreeMarker
+        - target: Velocity
+        - target: Thymeleaf
+        - target: Pebble
+        - target: Thymeleaf request-built view names
+          na: a view name returned from a handler is only reachable as a return-value sink, which would fire on every handler that returns request data (phase 1 partial, java agent)
+      kt:
+        - target: FreeMarker
+        - target: Velocity
+        - target: Thymeleaf
+      py:
+        - target: Jinja2
+        - target: Flask
+        - target: Mako
+        - target: Django templates
+        - target: Tornado
+      go:
+        - target: text/template
+        - target: html/template
+        - target: pongo2
+      php:
+        - target: Twig
+        - target: Smarty
+        - target: Laravel Blade
+      cs:
+        - target: RazorEngine
+        - target: RazorLight
+        - target: Scriban
+        - target: DotLiquid
+        - target: Handlebars.Net
+        - target: Fluid
+      rb:
+        - target: "render inline:"
+        - target: ERB / Erubi
+        - target: Haml
+        - target: Liquid
+  - family: el-injection
+    title: Expression-language injection
+    cwe:
+      - CWE-917
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.el-injection
+      java:
+        rules:
+          - java.el-injection
+      kt:
+        rules:
+          - kt.el-injection
+      py:
+        na: "expression evaluation in Python is eval / exec: py.code-injection"
+      go:
+        rules:
+          - go.el-injection
+      php:
+        rules:
+          - php.el-injection
+      cs:
+        rules:
+          - cs.el-injection
+      rb:
+        na: Ruby has no expression language; eval / instance_eval is rb.code-injection
+    depth:
+      js:
+        - target: expr-eval
+        - target: mathjs
+        - target: jexl
+      java:
+        - target: Spring SpEL
+        - target: OGNL
+        - target: MVEL
+        - target: Jakarta EL
+      kt:
+        - target: Spring SpEL
+        - target: OGNL
+        - target: MVEL
+        - target: Jakarta EL
+      go:
+        - target: govaluate
+        - target: expr
+        - target: cel-go
+      php:
+        - target: Symfony ExpressionLanguage
+      cs:
+        - target: System.Linq.Dynamic.Core
+        - target: DynamicExpresso
+  - family: xss
+    title: XSS (server response)
+    cwe:
+      - CWE-79
+    owasp: A03:2021
+    severity-note: "cs.view-script-context / cs.view-url-attribute are medium (context-dependent heuristics) and cs.view-bind-eval is low (Web Forms data binding of data-source values)"
+    languages:
+      js:
+        rules:
+          - js.xss-dom
+          - js.xss-response
+      java:
+        rules:
+          - java.xss
+      kt:
+        rules:
+          - kt.xss
+      py:
+        rules:
+          - py.xss
+      go:
+        rules:
+          - go.xss
+      php:
+        rules:
+          - php.xss
+      cs:
+        rules:
+          - cs.xss
+          - cs.view-raw-output
+          - cs.view-script-context
+          - cs.view-url-attribute
+          - cs.view-bind-eval
+      rb:
+        rules:
+          - rb.xss
+    depth:
+      js:
+        - target: express
+        - target: DOM
+        - target: jQuery
+        - target: React
+        - target: Koa
+        - target: Fastify
+        - target: Razor inline script
+      java:
+        - target: Servlet API
+        - target: JspWriter (tag handlers)
+        - target: Spring MVC
+        - target: JAX-RS
+      kt:
+        - target: Servlet API
+        - target: Ktor
+        - target: Spring MVC
+      py:
+        - target: Flask
+        - target: Django
+        - target: markupsafe
+        - target: FastAPI / Starlette
+      go:
+        - target: net/http
+        - target: html/template
+        - target: gin
+        - target: echo
+      php:
+        - target: echo
+        - target: printf
+        - target: print
+        - target: Laravel response()
+        - target: Laravel Blade {!! !!}
+          na: The raw-echo shape {!! $data !!} lives in .blade.php template text, which scanx does not parse as Blade (no Blade grammar; the php pack only sees PHP code). HTML returned from PHP code through response($html) is covered by the Laravel response() target.
+        - target: Twig
+          na: Both named shapes live in .twig template files ({{ data|raw }}, {% autoescape false %}), which scanx does not parse (no Twig grammar; the php pack only sees PHP code). The PHP-side switch, Environment(['autoescape' => false]), is already reported by php.autoescape-disabled.
+        - target: Symfony Response
+      cs:
+        - target: System.Web HttpResponse
+        - target: WebForms InnerHtml
+        - target: HtmlString
+        - target: Html.Raw
+        - target: ASP.NET Core HttpResponse
+        - target: Blazor MarkupString
+        - target: Razor views
+        - target: Razor script context
+        - target: Razor URL attributes
+        - target: Web Forms <%= %>
+        - target: Web Forms data binding
+      rb:
+        - target: html_safe
+        - target: raw
+        - target: "render text:"
+        - target: safe_concat
+        - target: content_tag
+        - target: link_to href
+  - family: client-template-injection
+    title: Client-side template injection
+    cwe:
+      - CWE-79
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.client-template-injection
+      java:
+        na: n/a (browser)
+      kt:
+        na: n/a
+      py:
+        na: n/a
+      go:
+        na: n/a
+      php:
+        na: n/a
+      cs:
+        na: n/a
+      rb:
+        na: "n/a (browser: no client template framework in scope)"
+    depth:
+      js:
+        - target: Angular DomSanitizer
+        - target: Vue
+        - target: AngularJS $sce
+  - family: open-redirect
+    title: Open redirect
+    cwe:
+      - CWE-601
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.open-redirect
+      java:
+        rules:
+          - java.open-redirect
+      kt:
+        rules:
+          - kt.open-redirect
+      py:
+        rules:
+          - py.open-redirect
+      go:
+        rules:
+          - go.open-redirect
+      php:
+        rules:
+          - php.open-redirect
+      cs:
+        rules:
+          - cs.open-redirect
+      rb:
+        rules:
+          - rb.open-redirect
+          - rb.open-redirect-other-host
+    depth:
+      js:
+        - target: express
+        - target: DOM location
+        - target: Koa
+        - target: Fastify
+      java:
+        - target: Servlet API
+        - target: Spring MVC
+        - target: JAX-RS
+      kt:
+        - target: Servlet API
+        - target: Spring RedirectView
+        - target: Ktor
+        - target: Spring MVC
+      py:
+        - target: Flask
+        - target: Django
+        - target: FastAPI / Starlette
+      go:
+        - target: net/http
+        - target: gin
+        - target: echo
+        - target: fiber
+      php:
+        - target: header Location
+        - target: Laravel redirect()
+        - target: Laravel Redirect facade
+        - target: Symfony RedirectResponse
+      cs:
+        - target: System.Web HttpResponse
+        - target: ASP.NET Core MVC
+        - target: ASP.NET Core minimal APIs
+      rb:
+        - target: redirect_to
+        - target: redirect_back
+        - target: redirect_back_or_to
+        - target: Sinatra redirect
+        - target: "allow_other_host: true"
+  - family: ssrf
+    title: SSRF
+    cwe:
+      - CWE-918
+    owasp: A10:2021
+    languages:
+      js:
+        rules:
+          - js.ssrf
+      java:
+        rules:
+          - java.ssrf
+      kt:
+        rules:
+          - kt.ssrf
+      py:
+        rules:
+          - py.ssrf
+      go:
+        rules:
+          - go.ssrf
+      php:
+        rules:
+          - php.ssrf
+      cs:
+        rules:
+          - cs.ssrf
+      rb:
+        rules:
+          - rb.ssrf
+    depth:
+      js:
+        - target: fetch
+        - target: axios
+        - target: node:http
+        - target: needle
+        - target: got
+        - target: superagent
+      java:
+        - target: java.net.URL
+        - target: java.net.http HttpClient
+        - target: Apache HttpClient
+        - target: OkHttp
+        - target: Spring RestTemplate
+        - target: Spring WebClient
+      kt:
+        - target: java.net.URL
+        - target: OkHttp
+        - target: Ktor HttpClient
+        - target: Spring RestTemplate
+        - target: Spring WebClient
+      py:
+        - target: requests
+        - target: urllib
+        - target: httpx
+        - target: aiohttp
+        - target: urllib3
+      go:
+        - target: net/http
+        - target: net/http Client
+        - target: resty
+      php:
+        - target: file_get_contents
+        - target: cURL
+        - target: Guzzle
+        - target: Symfony HttpClient
+        - target: Laravel Http
+      cs:
+        - target: WebClient
+        - target: HttpClient
+        - target: HttpClient GetAsync/PostAsync/SendAsync
+        - target: HttpWebRequest
+        - target: RestSharp
+        - target: Flurl
+      rb:
+        - target: "Net::HTTP"
+        - target: open-uri / URI.open
+        - target: HTTParty
+        - target: Faraday
+        - target: RestClient
+        - target: Excon
+        - target: http.rb
+        - target: Typhoeus
+  - family: xxe-enabled
+    title: XXE (tainted XML, or a parser configured to expand entities)
+    cwe:
+      - CWE-611
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.xxe-enabled
+      java:
+        rules:
+          - java.xxe-enabled
+      kt:
+        rules:
+          - kt.xxe-enabled
+      py:
+        rules:
+          - py.xxe
+          - py.xxe-enabled
+      go:
+        na: encoding/xml does not expand external entities
+      php:
+        rules:
+          - php.xxe
+          - php.xxe-enabled
+      cs:
+        rules:
+          - cs.xxe-enabled
+      rb:
+        rules:
+          - rb.xxe-enabled
+    depth:
+      js:
+        - target: libxmljs
+        - target: xml2js
+          na: "sax-based parser: never resolves external entities or DTDs"
+        - target: "@xmldom/xmldom"
+          na: does not resolve external entities; no option enables it
+      java:
+        - target: DocumentBuilderFactory
+        - target: SAXParserFactory
+        - target: StAX XMLInputFactory
+        - target: TransformerFactory
+        - target: dom4j SAXReader
+        - target: JAXB Unmarshaller
+      kt:
+        - target: DocumentBuilderFactory
+        - target: SAXParserFactory
+        - target: XMLInputFactory
+      py:
+        - target: lxml
+        - target: xml.sax
+        - target: xml.dom.pulldom
+        - target: xml.etree.ElementTree
+          na: stdlib ElementTree / minidom never resolve external entities
+      php:
+        - target: SimpleXML
+        - target: DOMDocument
+        - target: libxml_disable_entity_loader
+        - target: XMLReader
+      cs:
+        - target: XmlReaderSettings
+        - target: XmlResolver
+        - target: XmlTextReader
+      rb:
+        - target: Nokogiri
+        - target: LibXML
+  - family: deserialization
+    title: Insecure deserialization (incl. YAML / polymorphic JSON) (deserialization)
+    cwe:
+      - CWE-502
+      - CWE-642
+    owasp: A08:2021
+    languages:
+      js:
+        rules:
+          - js.deserialization
+      java:
+        rules:
+          - java.deserialization
+      kt:
+        rules:
+          - kt.deserialization
+      py:
+        rules:
+          - py.deserialization
+      go:
+        na: gob is type-safe
+      php:
+        rules:
+          - php.deserialization
+      cs:
+        rules:
+          - cs.deserialization
+          - cs.aspx-viewstate-mac-off
+      rb:
+        rules:
+          - rb.deserialization
+    depth:
+      js:
+        - target: node-serialize
+        - target: funcster
+        - target: cryo
+      java:
+        - target: ObjectInputStream
+        - target: XMLDecoder
+        - target: XStream
+        - target: Kryo
+        - target: Hessian
+      kt:
+        - target: ObjectInputStream
+        - target: XMLDecoder
+        - target: XStream
+      py:
+        - target: pickle
+        - target: PyYAML
+        - target: jsonpickle
+        - target: dill
+        - target: marshal
+        - target: pandas
+      php:
+        - target: unserialize
+        - target: igbinary
+        - target: phar stream wrapper
+      cs:
+        - target: BinaryFormatter
+        - target: LosFormatter
+        - target: ObjectStateFormatter
+        - target: SoapFormatter
+        - target: NetDataContractSerializer
+        - target: XmlSerializer
+        - target: Web Forms page directives
+      rb:
+        - target: Marshal.load / restore
+        - target: Oj.load (object mode)
+        - target: YAML.unsafe_load / Psych.unsafe_load
+  - family: unsafe-yaml-load
+    title: Insecure deserialization (incl. YAML / polymorphic JSON) (unsafe-yaml-load)
+    cwe:
+      - CWE-502
+    owasp: A08:2021
+    languages:
+      js:
+        rules:
+          - js.unsafe-yaml-load
+      java:
+        rules:
+          - java.unsafe-yaml-load
+      kt:
+        rules:
+          - kt.unsafe-yaml-load
+      py:
+        rules:
+          - py.unsafe-yaml-load
+      go:
+        na: yaml.v2 / yaml.v3 decode into declared types
+      php:
+        rules:
+          - php.unsafe-yaml-load
+      cs:
+        na: YamlDotNet deserializes only into declared types; no arbitrary-type tag resolution by default
+      rb:
+        rules:
+          - rb.unsafe-yaml-load
+          - rb.yaml-unsafe-load
+    depth:
+      js:
+        - target: js-yaml
+        - target: yaml
+          na: the eemeli yaml package constructs only plain data; no unsafe schema exists
+      java:
+        - target: SnakeYAML
+        - target: YamlBeans
+      kt:
+        - target: SnakeYAML
+      py:
+        - target: PyYAML
+        - target: ruamel.yaml
+      php:
+        - target: Symfony Yaml
+        - target: ext-yaml
+      rb:
+        - target: YAML.load / Psych.load
+        - target: YAML.load_file
+        - target: YAML.unsafe_load / Psych.unsafe_load
+  - family: polymorphic-json
+    title: Insecure deserialization (incl. YAML / polymorphic JSON) (polymorphic-json)
+    cwe:
+      - CWE-502
+    owasp: A08:2021
+    languages:
+      js:
+        na: JSON.parse builds plain objects; no type-directed instantiation (node-serialize is js.deserialization)
+      java:
+        rules:
+          - java.polymorphic-json
+      kt:
+        rules:
+          - kt.polymorphic-json
+      py:
+        na: jsonpickle.decode is a py.deserialization sink
+      go:
+        na: encoding/json decodes into declared types; no type-directed instantiation
+      php:
+        na: json_decode builds stdClass / arrays only
+      cs:
+        rules:
+          - cs.polymorphic-json
+      rb:
+        rules:
+          - rb.polymorphic-json
+    depth:
+      java:
+        - target: Jackson
+        - target: Fastjson
+        - target: Gson
+          na: "Gson has no type-name polymorphism: RuntimeTypeAdapterFactory maps only registered subtypes"
+      kt:
+        - target: Jackson
+        - target: Fastjson
+      cs:
+        - target: Newtonsoft.Json
+        - target: JavaScriptSerializer
+        - target: System.Text.Json
+          na: polymorphism only through declared [JsonDerivedType] / JsonPolymorphismOptions allow-lists; the payload cannot name an arbitrary type
+      rb:
+        - target: JSON.load
+        - target: "JSON.parse create_additions: true"
+        - target: Oj object mode
+  - family: path-traversal
+    title: Path traversal
+    cwe:
+      - CWE-22
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.path-traversal
+      java:
+        rules:
+          - java.path-traversal
+      kt:
+        rules:
+          - kt.path-traversal
+      py:
+        rules:
+          - py.path-traversal
+      go:
+        rules:
+          - go.path-traversal
+      php:
+        rules:
+          - php.path-traversal
+      cs:
+        rules:
+          - cs.path-traversal
+      rb:
+        rules:
+          - rb.path-traversal
+    depth:
+      js:
+        - target: fs
+        - target: fs.promises
+        - target: express
+        - target: fs/promises named imports
+        - target: koa-send
+        - target: Fastify
+      java:
+        - target: java.io
+        - target: java.nio.file
+        - target: Spring Resource
+        - target: ServletContext resources
+      kt:
+        - target: java.io.File
+        - target: java.io streams
+        - target: java.nio.file
+      py:
+        - target: open
+        - target: Flask send_file
+        - target: os / shutil
+        - target: pathlib
+        - target: Django FileResponse
+        - target: FastAPI / Starlette
+      go:
+        - target: os
+        - target: io/ioutil
+        - target: net/http
+        - target: gin
+        - target: echo
+      php:
+        - target: file_get_contents
+        - target: readfile
+        - target: unlink
+        - target: Laravel Storage
+        - target: Symfony BinaryFileResponse
+        - target: SplFileObject
+      cs:
+        - target: System.IO.File
+        - target: FileStream
+        - target: ASP.NET Core PhysicalFile
+        - target: System.Web HttpResponse
+        - target: System.IO.Directory
+      rb:
+        - target: File.open / File.new (read mode)
+        - target: File.read family
+        - target: IO.read family
+        - target: Pathname
+        - target: File.delete / FileUtils
+        - target: Dir.glob
+        - target: send_file / send_data
+  - family: file-inclusion
+    title: File inclusion (LFI/RFI)
+    cwe:
+      - CWE-98
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.file-inclusion
+      java:
+        rules:
+          - java.file-inclusion
+      kt:
+        rules:
+          - kt.file-inclusion
+      py:
+        rules:
+          - py.file-inclusion
+      go:
+        na: no dynamic include construct
+      php:
+        rules:
+          - php.file-inclusion
+      cs:
+        rules:
+          - cs.file-inclusion
+      rb:
+        rules:
+          - rb.file-inclusion
+    depth:
+      js:
+        - target: require
+        - target: import()
+      java:
+        - target: Servlet RequestDispatcher
+        - target: Spring MVC view name
+      kt:
+        - target: Servlet RequestDispatcher
+      py:
+        - target: importlib
+        - target: __import__
+        - target: runpy
+      php:
+        - target: include / require
+      cs:
+        - target: ASP.NET MVC View
+        - target: Razor partials
+      rb:
+        - target: "render file: / template:"
+        - target: require / load
+  - family: file-upload-path
+    title: Arbitrary file upload (client-named path)
+    cwe:
+      - CWE-434
+    owasp: A04:2021
+    languages:
+      js:
+        rules:
+          - js.file-upload-path
+      java:
+        rules:
+          - java.file-upload-path
+      kt:
+        rules:
+          - kt.file-upload-path
+      py:
+        rules:
+          - py.file-upload-path
+      go:
+        rules:
+          - go.file-upload-path
+      php:
+        na: "covered by php.file-write: move_uploaded_file sink with the shared $_FILES source"
+      cs:
+        rules:
+          - cs.file-upload-path
+      rb:
+        rules:
+          - rb.file-upload-path
+    depth:
+      js:
+        - target: multer
+        - target: express-fileupload
+        - target: formidable
+        - target: busboy
+      java:
+        - target: Spring MultipartFile
+        - target: Servlet Part
+        - target: Apache Commons FileUpload
+      kt:
+        - target: Spring MultipartFile
+        - target: Ktor multipart
+      py:
+        - target: Werkzeug FileStorage
+        - target: Django UploadedFile
+        - target: FastAPI UploadFile
+          na: "A FastAPI UploadFile is a route-handler PARAMETER; py.file-upload-path uses its own sources (inherit-sources: false) and the only way to seed a parameter is { route-params: true }, which would make EVERY route parameter (Flask <name>, FastAPI str/body params) an 'uploaded file' source and re-report every py.file-write path under the upload label. A bare $F.filename source matches any object's own filename attribute (the reason the rule has none), Python has no paramAnnotationSpec (types are not bindable as sources), and constraints never apply to sources. The flow itself is already reported: a scratch scan of `async def upload(file: UploadFile = File(...)): open('/srv/uploads/' + file.filename, 'wb')` and `shutil.copyfileobj(file.file, open(f'/srv/uploads/{file.filename}', 'wb'))` yields py.file-write at both opens (source: the UploadFile parameter)."
+      go:
+        - target: net/http
+        - target: gin
+      cs:
+        - target: System.Web HttpPostedFile
+        - target: ASP.NET Core IFormFile
+      rb:
+        - target: File.open / File.write
+        - target: FileUtils.mv / cp
+        - target: IO.copy_stream
+        - target: FileUtils.touch / mkdir_p / Dir.mkdir
+        - target: File.rename / symlink / link
+  - family: file-write
+    title: Arbitrary file write
+    cwe:
+      - CWE-73
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.file-write
+      java:
+        rules:
+          - java.file-write
+      kt:
+        rules:
+          - kt.file-write
+      py:
+        rules:
+          - py.file-write
+      go:
+        rules:
+          - go.file-write
+      php:
+        rules:
+          - php.file-write
+      cs:
+        rules:
+          - cs.file-write
+      rb:
+        rules:
+          - rb.file-write
+    depth:
+      js:
+        - target: fs
+        - target: fs.promises
+        - target: fs-extra
+      java:
+        - target: java.io
+        - target: java.nio.file
+        - target: Spring MultipartFile
+        - target: Apache Commons IO
+      kt:
+        - target: java.io streams
+        - target: kotlin.io File extensions
+        - target: java.nio.file
+      py:
+        - target: open
+        - target: shutil
+        - target: pathlib
+        - target: os
+      go:
+        - target: os
+        - target: io/ioutil
+        - target: gin
+      php:
+        - target: file_put_contents
+        - target: move_uploaded_file
+        - target: copy / rename
+        - target: Laravel Storage
+        - target: Symfony UploadedFile
+      cs:
+        - target: System.IO.File
+        - target: StreamWriter
+        - target: System.Web HttpPostedFile
+        - target: System.IO.FileInfo
+      rb:
+        - target: File.write / binwrite
+        - target: File.open (write mode)
+        - target: IO.write
+        - target: FileUtils.touch / mkdir_p
+  - family: weak-hash-md5
+    title: Weak hash (MD5 / SHA-1) (weak-hash-md5)
+    cwe:
+      - CWE-328
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.weak-hash-md5
+      java:
+        rules:
+          - java.weak-hash-md5
+      kt:
+        rules:
+          - kt.weak-hash-md5
+      py:
+        rules:
+          - py.weak-hash-md5
+      go:
+        rules:
+          - go.weak-hash-md5
+      php:
+        rules:
+          - php.weak-hash-md5
+      cs:
+        rules:
+          - cs.weak-hash-md5
+      rb:
+        rules:
+          - rb.weak-hash-md5
+    depth:
+      js:
+        - target: node:crypto
+        - target: crypto-js
+        - target: md5
+      java:
+        - target: JCA MessageDigest
+        - target: Apache Commons Codec
+        - target: Guava Hashing
+        - target: Spring DigestUtils
+      kt:
+        - target: java.security.MessageDigest
+        - target: Apache Commons Codec
+      py:
+        - target: hashlib
+        - target: PyCryptodome
+        - target: cryptography
+      go:
+        - target: crypto/md5
+        - target: md5.Sum
+      php:
+        - target: md5()
+        - target: hash('md5')
+      cs:
+        - target: System.Security.Cryptography
+        - target: MD5CryptoServiceProvider
+        - target: BouncyCastle
+      rb:
+        - target: 'Digest::MD5'
+        - target: 'OpenSSL::Digest::MD5'
+        - target: 'OpenSSL::Digest.new("MD5")'
+  - family: weak-hash-sha1
+    title: Weak hash (MD5 / SHA-1) (weak-hash-sha1)
+    cwe:
+      - CWE-328
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.weak-hash-sha1
+      java:
+        rules:
+          - java.weak-hash-sha1
+      kt:
+        rules:
+          - kt.weak-hash-sha1
+      py:
+        rules:
+          - py.weak-hash-sha1
+      go:
+        rules:
+          - go.weak-hash-sha1
+      php:
+        rules:
+          - php.weak-hash-sha1
+      cs:
+        rules:
+          - cs.weak-hash-sha1
+      rb:
+        rules:
+          - rb.weak-hash-sha1
+    depth:
+      js:
+        - target: node:crypto
+        - target: crypto-js
+      java:
+        - target: JCA MessageDigest
+        - target: Apache Commons Codec
+        - target: Guava Hashing
+      kt:
+        - target: java.security.MessageDigest
+        - target: Apache Commons Codec
+      py:
+        - target: hashlib
+        - target: PyCryptodome
+        - target: cryptography
+      go:
+        - target: crypto/sha1
+        - target: sha1.Sum
+      php:
+        - target: sha1()
+        - target: hash('sha1')
+      cs:
+        - target: System.Security.Cryptography
+        - target: SHA1CryptoServiceProvider
+        - target: BouncyCastle
+      rb:
+        - target: 'Digest::SHA1'
+        - target: 'OpenSSL::Digest::SHA1'
+        - target: 'OpenSSL::Digest.new("SHA1")'
+  - family: host-header-injection
+    title: Host header injection
+    cwe:
+      - CWE-644
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.host-header-injection
+      java:
+        rules:
+          - java.host-header-injection
+      kt:
+        rules:
+          - kt.host-header-injection
+      py:
+        rules:
+          - py.host-header-injection
+      go:
+        rules:
+          - go.host-header-injection
+      php:
+        rules:
+          - php.host-header-injection
+      cs:
+        rules:
+          - cs.host-header-injection
+      rb:
+        rules:
+          - rb.host-header-injection
+    depth:
+      js:
+        - target: nodemailer
+        - target: "@sendgrid/mail"
+      java:
+        - target: JavaMail
+        - target: Spring Mail
+        - target: Spring MVC
+      kt:
+        - target: JavaMail
+      py:
+        - target: Django
+        - target: Flask-Mail
+      go:
+        - target: net/smtp
+        - target: gomail
+      php:
+        - target: mail()
+        - target: PHPMailer
+        - target: Symfony Mailer
+        - target: Laravel Mail
+      cs:
+        - target: System.Net.Mail
+        - target: MailKit / MimeKit
+      rb:
+        - target: "default_url_options[:host]"
+        - target: "default_url_options = { host: }"
+        - target: "url_for(host:)"
+        - target: "*_url(host:)"
+  - family: header-injection
+    title: Header injection / response splitting
+    cwe:
+      - CWE-113
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.header-injection
+      java:
+        rules:
+          - java.header-injection
+      kt:
+        rules:
+          - kt.header-injection
+      py:
+        rules:
+          - py.header-injection
+      go:
+        rules:
+          - go.header-injection
+      php:
+        rules:
+          - php.header-injection
+      cs:
+        rules:
+          - cs.header-injection
+      rb:
+        rules:
+          - rb.header-injection
+    depth:
+      js:
+        - target: node:http
+        - target: express
+        - target: Koa
+        - target: Fastify
+      java:
+        - target: Servlet API
+        - target: Spring MVC
+        - target: JAX-RS
+        - target: Spring HttpHeaders.add/set
+          na: the same type builds outbound RestTemplate / WebClient headers; a taint sink cannot tell response headers from request headers without types (phase 1 partial, java agent)
+      kt:
+        - target: Servlet API
+        - target: Ktor
+      py:
+        - target: Flask
+        - target: Django
+        - target: FastAPI / Starlette
+      go:
+        - target: net/http
+        - target: echo
+        - target: gin
+      php:
+        - target: header()
+        - target: Symfony Response headers
+        - target: Laravel response()->header()
+      cs:
+        - target: System.Web HttpResponse
+        - target: ASP.NET Core HttpResponse
+      rb:
+        - target: response.headers
+        - target: "headers[]"
+        - target: "Sinatra response[]"
+  - family: cors-reflection
+    title: CORS origin reflection
+    cwe:
+      - CWE-942
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.cors-reflection
+      java:
+        rules:
+          - java.cors-reflection
+      kt:
+        rules:
+          - kt.cors-reflection
+      py:
+        rules:
+          - py.cors-reflection
+      go:
+        rules:
+          - go.cors-reflection
+      php:
+        rules:
+          - php.cors-reflection
+      cs:
+        rules:
+          - cs.cors-reflection
+      rb:
+        rules:
+          - rb.cors-reflection
+    depth:
+      js:
+        - target: express
+        - target: Koa
+      java:
+        - target: Servlet API
+        - target: Spring CorsConfiguration
+      kt:
+        - target: Servlet API
+      py:
+        - target: Flask
+        - target: Django
+        - target: FastAPI / Starlette
+      go:
+        - target: net/http
+        - target: gin
+        - target: rs/cors
+        - target: gin-contrib/cors
+      php:
+        - target: header()
+        - target: Symfony Response headers
+        - target: Laravel response()->header()
+      cs:
+        - target: System.Web HttpResponse
+        - target: ASP.NET Core HttpResponse
+      rb:
+        - target: response.headers
+        - target: Sinatra headers
+  - family: stacktrace-exposure
+    title: Stack trace / error detail exposure
+    cwe:
+      - CWE-209
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.stacktrace-exposure
+      java:
+        rules:
+          - java.stacktrace-exposure
+      kt:
+        rules:
+          - kt.stacktrace-exposure
+      py:
+        rules:
+          - py.stacktrace-exposure
+      go:
+        rules:
+          - go.stacktrace-exposure
+      php:
+        rules:
+          - php.stacktrace-exposure
+      cs:
+        rules:
+          - cs.stacktrace-exposure
+      rb:
+        rules:
+          - rb.stacktrace-exposure
+    depth:
+      js:
+        - target: express
+        - target: Koa
+      java:
+        - target: Servlet API
+        - target: Throwable.printStackTrace
+        - target: Spring MVC
+      kt:
+        - target: Servlet API
+        - target: Ktor
+        - target: Spring MVC
+      py:
+        - target: Flask
+        - target: Django
+        - target: FastAPI
+      go:
+        - target: net/http
+        - target: gin
+        - target: echo
+      php:
+        - target: echo
+        - target: print_r / var_dump
+        - target: Laravel JSON response
+        - target: Symfony Response
+      cs:
+        - target: System.Web HttpResponse
+        - target: ASP.NET Core MVC
+        - target: ASP.NET Core ProblemDetails
+      rb:
+        - target: Rails render
+        - target: Sinatra halt / body
+  - family: sensitive-log
+    title: Sensitive data in logs (request fields and secret-named model properties)
+    cwe:
+      - CWE-532
+    owasp: A09:2021
+    languages:
+      js:
+        rules:
+          - js.sensitive-log
+      java:
+        rules:
+          - java.sensitive-log
+      kt:
+        rules:
+          - kt.sensitive-log
+      py:
+        rules:
+          - py.sensitive-log
+      go:
+        rules:
+          - go.sensitive-log
+      php:
+        rules:
+          - php.sensitive-log
+      cs:
+        rules:
+          - cs.sensitive-log
+      rb:
+        rules:
+          - rb.sensitive-log
+    depth:
+      js:
+        - target: console
+        - target: winston
+        - target: pino
+      java:
+        - target: SLF4J
+        - target: Log4j 2
+        - target: java.util.logging
+        - target: System.out
+      kt:
+        - target: android.util.Log
+        - target: SLF4J
+      py:
+        - target: logging
+        - target: print
+        - target: loguru
+        - target: structlog
+      go:
+        - target: log
+        - target: log/slog
+        - target: zap
+        - target: logrus
+        - target: zerolog
+      php:
+        - target: error_log
+        - target: syslog
+        - target: Laravel Log
+        - target: Monolog / PSR-3
+      cs:
+        - target: Microsoft.Extensions.Logging
+        - target: Serilog
+        - target: System.Console
+        - target: NLog
+        - target: log4net
+      rb:
+        - target: Rails.logger
+        - target: logger
+        - target: puts
+  - family: entity-exposure
+    title: Persistence object returned instead of a DTO (heuristic)
+    cwe:
+      - CWE-213
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.entity-exposure
+      java:
+        rules:
+          - java.entity-exposure
+      kt:
+        rules:
+          - kt.entity-exposure
+      py:
+        rules:
+          - py.entity-exposure
+      go:
+        rules:
+          - go.entity-exposure
+      php:
+        rules:
+          - php.entity-exposure
+      cs:
+        rules:
+          - cs.entity-exposure
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: Mongoose
+        - target: Sequelize
+        - target: TypeORM
+        - target: Prisma
+      java:
+        - target: Spring Data repositories
+        - target: JPA EntityManager
+        - target: JAX-RS
+          na: java.entity-exposure is a route rule (handler-contains) and the java route recognizer (packages/rules-engine/src/languages/java.ts:146) knows only Spring mapping annotations (GetMapping/PostMapping/PutMapping/DeleteMapping/PatchMapping/RequestMapping); JAX-RS @GET/@POST + @Path methods are never handlers, and a route rule cannot mix in a plain pattern. Needs an engine route-table entry (a .ts change), outside a pack's scope.
+      kt:
+        - target: Spring Data repositories
+      py:
+        - target: Django
+        - target: Django REST framework
+        - target: FastAPI
+      go:
+        - target: gin
+        - target: echo
+        - target: net/http
+      php:
+        - target: Laravel Eloquent
+        - target: Symfony / Doctrine
+          na: "php.entity-exposure is a route: rule (handler-contains), and the php executor's route model knows only Laravel Route:: calls (packages/rules-engine/src/languages/php.ts routeSpecs: one spec, framework laravel); Symfony #[Route] controller actions are not routes to it, and the loader allows exactly one of pattern / pattern-either / taint / route per rule, so a plain `return $this->json($repo->find($id))` pattern cannot be added to this rule without an engine change (Symfony route spec)."
+      cs:
+        - target: EF Core DbSet
+        - target: repository pattern
+        - target: AutoMapper
+  - family: sensitive-field-serialized
+    title: Secret-named model field serialized to clients (heuristic)
+    cwe:
+      - CWE-200
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.sensitive-field-serialized
+      java:
+        rules:
+          - java.sensitive-field-serialized
+      kt:
+        rules:
+          - kt.sensitive-field-serialized
+      py:
+        rules:
+          - py.sensitive-field-serialized
+      go:
+        rules:
+          - go.sensitive-field-serialized
+      php:
+        rules:
+          - php.sensitive-field-serialized
+      cs:
+        rules:
+          - cs.sensitive-field-serialized
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: Mongoose
+        - target: Sequelize
+        - target: TypeORM
+      java:
+        - target: JPA @Entity
+        - target: Spring Data MongoDB @Document
+      kt:
+        - target: JPA @Entity
+        - target: Spring Data MongoDB
+      py:
+        - target: pydantic
+        - target: marshmallow
+        - target: Django REST framework
+      go:
+        - target: encoding/json
+        - target: untagged struct fields
+      php:
+        - target: Laravel Eloquent
+        - target: Symfony Serializer
+          na: "Doctrine entities declare typed properties with attributes (`#[ORM\\Column] private ?string $password = null;`, `#[Ignore]`, `#[Groups]`, `#[ORM\\Entity]`), and none of these parse as php patterns: the executor's declarationWrappers regex (php.ts) wraps only `<modifier> $name` so `private ?string $F = $V;` / `private string $F;` are skipped with 'pattern-either entry does not parse as php', and attribute patterns (`#[ORM\\Entity]`, `#[ORM\\Column(...)]`) do not parse either (probed). Untyped `private $password;` would not match a typed declaration and has no entity / #[Ignore] signal. Needs an engine change (typed-property wrapper + attribute patterns)."
+      cs:
+        - target: model auto-properties
+  - family: unsafe-reflection
+    title: Unsafe reflection
+    cwe:
+      - CWE-470
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.unsafe-reflection
+      java:
+        rules:
+          - java.unsafe-reflection
+      kt:
+        rules:
+          - kt.unsafe-reflection
+      py:
+        rules:
+          - py.unsafe-reflection
+      go:
+        rules:
+          - go.unsafe-reflection
+      php:
+        rules:
+          - php.unsafe-reflection
+      cs:
+        rules:
+          - cs.unsafe-reflection
+      rb:
+        rules:
+          - rb.unsafe-reflection
+    depth:
+      js:
+        - target: global
+        - target: window
+        - target: globalThis
+      java:
+        - target: Class.forName
+        - target: java.lang.reflect
+        - target: ClassLoader.loadClass
+        - target: Apache Commons BeanUtils
+      kt:
+        - target: Class.forName
+        - target: java.lang.reflect
+        - target: ClassLoader
+      py:
+        - target: getattr
+        - target: globals / locals
+        - target: operator.attrgetter
+      go:
+        - target: reflect
+      php:
+        - target: call_user_func
+        - target: ReflectionClass
+        - target: dynamic new / variable functions
+      cs:
+        - target: Type.GetType
+        - target: Activator.CreateInstance
+        - target: Assembly.Load
+        - target: MethodInfo.Invoke
+      rb:
+        - target: constantize / safe_constantize
+        - target: const_get
+        - target: send / public_send / __send__ / try
+        - target: method
+        - target: instance_variable_get / instance_variable_set
+  - family: prototype-pollution
+    title: Prototype pollution
+    cwe:
+      - CWE-1321
+    owasp: A08:2021
+    languages:
+      js:
+        rules:
+          - js.prototype-pollution
+      java:
+        na: n/a (JS only)
+      kt:
+        na: n/a
+      py:
+        na: n/a
+      go:
+        na: n/a
+      php:
+        na: n/a
+      cs:
+        na: n/a
+      rb:
+        na: n/a (JS only)
+    depth:
+      js:
+        - target: lodash
+        - target: jQuery
+        - target: deepmerge
+        - target: dot-prop
+  - family: graphql-injection
+    title: GraphQL injection
+    cwe:
+      - CWE-943
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.graphql-injection
+      java:
+        rules:
+          - java.graphql-injection
+      kt:
+        rules:
+          - kt.graphql-injection
+      py:
+        rules:
+          - py.graphql-injection
+      go:
+        rules:
+          - go.graphql-injection
+      php:
+        rules:
+          - php.graphql-injection
+      cs:
+        rules:
+          - cs.graphql-injection
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: graphql-js
+        - target: graphql-request
+      java:
+        - target: graphql-java
+        - target: Spring GraphQL client
+      kt:
+        - target: graphql-java
+      py:
+        - target: graphene
+        - target: graphql-core
+        - target: Strawberry
+      go:
+        - target: machinebox/graphql
+        - target: hasura/go-graphql-client
+        - target: graphql-go
+      php:
+        - target: php-graphql-client
+        - target: webonyx/graphql-php
+      cs:
+        - target: GraphQL.Client
+        - target: HotChocolate
+        - target: GraphQL.NET
+  - family: regex-injection
+    title: ReDoS / regex injection (regex-injection)
+    cwe:
+      - CWE-1333
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.regex-injection
+      java:
+        rules:
+          - java.regex-injection
+      kt:
+        rules:
+          - kt.regex-injection
+      py:
+        rules:
+          - py.regex-injection
+      go:
+        rules:
+          - go.regex-injection
+      php:
+        rules:
+          - php.regex-injection
+      cs:
+        rules:
+          - cs.regex-injection
+      rb:
+        rules:
+          - rb.regex-injection
+    depth:
+      js:
+        - target: RegExp
+      java:
+        - target: java.util.regex.Pattern
+        - target: String regex methods
+      kt:
+        - target: kotlin.text.Regex
+        - target: java.util.regex.Pattern
+      py:
+        - target: re
+        - target: regex
+      go:
+        - target: regexp
+        - target: regexp2
+      php:
+        - target: PCRE preg_*
+        - target: mb_ereg
+      cs:
+        - target: System.Text.RegularExpressions
+      rb:
+        - target: Regexp.new / Regexp.union
+        - target: interpolated regex literal
+  - family: redos
+    title: ReDoS / regex injection (redos)
+    cwe:
+      - CWE-1333
+    owasp: A05:2021
+    severity-note: "go.redos is info: Go's regexp is RE2 (linear time), so a nested quantifier cannot backtrack catastrophically"
+    languages:
+      js:
+        rules:
+          - js.redos
+      java:
+        rules:
+          - java.redos
+      kt:
+        rules:
+          - kt.redos
+      py:
+        rules:
+          - py.redos
+      go:
+        rules:
+          - go.redos
+      php:
+        rules:
+          - php.redos
+      cs:
+        rules:
+          - cs.redos
+      rb:
+        rules:
+          - rb.redos
+    depth:
+      js:
+        - target: regex literal
+        - target: RegExp
+      java:
+        - target: java.util.regex.Pattern
+        - target: String regex methods
+      kt:
+        - target: kotlin.text.Regex
+        - target: java.util.regex.Pattern
+      py:
+        - target: re
+        - target: regex
+      go:
+        - target: regexp
+        - target: regexp2
+      php:
+        - target: PCRE preg_*
+        - target: Laravel validation regex
+      cs:
+        - target: System.Text.RegularExpressions
+      rb:
+        - target: regex literal
+        - target: Regexp.new
+        - target: validates format
+  - family: format-string
+    title: Format-string injection
+    cwe:
+      - CWE-134
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.format-string
+      java:
+        rules:
+          - java.format-string
+      kt:
+        rules:
+          - kt.format-string
+      py:
+        rules:
+          - py.format-string
+      go:
+        rules:
+          - go.format-string
+      php:
+        rules:
+          - php.format-string
+      cs:
+        rules:
+          - cs.format-string
+      rb:
+        rules:
+          - rb.format-string
+    depth:
+      js:
+        - target: node:util
+        - target: console
+      java:
+        - target: String.format
+        - target: PrintStream / PrintWriter
+        - target: java.util.Formatter
+      kt:
+        - target: String.format
+        - target: PrintStream.printf
+        - target: Kotlin String.format extension
+      py:
+        - target: str.format
+        - target: string.Formatter
+      go:
+        - target: fmt
+        - target: log
+        - target: logrus / zap
+      php:
+        - target: sprintf
+      cs:
+        - target: String.Format
+        - target: StringBuilder.AppendFormat
+        - target: TextWriter format overloads
+      rb:
+        - target: Kernel#format / sprintf
+        - target: String#%
+  - family: tainted-allocation
+    title: Resource exhaustion (tainted size, unbounded read) (tainted-allocation)
+    cwe:
+      - CWE-770
+    owasp: A04:2021
+    languages:
+      js:
+        rules:
+          - js.tainted-allocation
+      java:
+        rules:
+          - java.tainted-allocation
+      kt:
+        rules:
+          - kt.tainted-allocation
+      py:
+        rules:
+          - py.tainted-allocation
+      go:
+        rules:
+          - go.tainted-allocation
+      php:
+        rules:
+          - php.tainted-allocation
+      cs:
+        rules:
+          - cs.tainted-allocation
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: Buffer
+        - target: String.prototype.repeat
+        - target: Array constructor
+      java:
+        - target: Java arrays
+        - target: String.repeat
+        - target: java.nio ByteBuffer
+        - target: Collections capacity
+      kt:
+        - target: Kotlin arrays
+        - target: String.repeat
+        - target: java.nio.ByteBuffer
+      py:
+        - target: sequence repetition
+        - target: os.urandom
+        - target: secrets
+        - target: bytearray
+      go:
+        - target: make
+        - target: strings / bytes Repeat
+      php:
+        - target: str_repeat
+        - target: array_fill / str_pad
+        - target: range
+      cs:
+        - target: array allocation
+        - target: Enumerable.Repeat
+        - target: new string(char, count)
+        - target: collection capacity
+  - family: unbounded-read
+    title: Resource exhaustion (tainted size, unbounded read) (unbounded-read)
+    cwe:
+      - CWE-400
+    owasp: A04:2021
+    languages:
+      js:
+        na: body-parser / express.json enforce a default body limit
+      java:
+        rules:
+          - java.unbounded-read
+      kt:
+        rules:
+          - kt.unbounded-read
+      py:
+        rules:
+          - py.unbounded-read
+      go:
+        rules:
+          - go.unbounded-read
+      php:
+        na: PHP caps request bodies (post_max_size)
+      cs:
+        na: Kestrel / IIS cap request bodies (MaxRequestBodySize)
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      java:
+        - target: Servlet API
+        - target: Apache Commons IO
+        - target: Spring StreamUtils
+        - target: Guava ByteStreams
+      kt:
+        - target: Servlet API
+        - target: Apache Commons IO
+        - target: Ktor
+      py:
+        - target: Flask
+        - target: Django
+        - target: FastAPI / Starlette
+      go:
+        - target: io
+        - target: io/ioutil
+        - target: gin
+        - target: encoding/json
+  - family: plaintext-storage
+    title: Insecure storage (plaintext secrets client-side)
+    cwe:
+      - CWE-312
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.plaintext-storage
+      java:
+        rules:
+          - java.plaintext-storage
+      kt:
+        rules:
+          - kt.plaintext-storage
+      py:
+        na: "server-side: no client storage API"
+      go:
+        na: as Python
+      php:
+        na: as Python
+      cs:
+        rules:
+          - cs.plaintext-storage
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: localStorage
+        - target: sessionStorage
+        - target: React Native AsyncStorage
+      java:
+        - target: Android SharedPreferences
+      kt:
+        - target: Android SharedPreferences
+        - target: Jetpack DataStore
+      cs:
+        - target: MAUI / Xamarin Preferences
+        - target: Xamarin.Forms Application.Properties
+  - family: csrf-disabled
+    title: CSRF protection disabled
+    cwe:
+      - CWE-352
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.csrf-disabled
+      java:
+        rules:
+          - java.csrf-disabled
+      kt:
+        rules:
+          - kt.csrf-disabled
+      py:
+        rules:
+          - py.csrf-disabled
+      go:
+        na: "no mainstream in-code toggle (missing middleware: go.csrf-missing)"
+      php:
+        rules:
+          - php.csrf-disabled
+      cs:
+        rules:
+          - cs.csrf-disabled
+      rb:
+        rules:
+          - rb.csrf-disabled
+    depth:
+      js:
+        - target: lusca
+        - target: Sails
+      java:
+        - target: Spring Security
+        - target: Spring Security WebFlux
+      kt:
+        - target: Spring Security
+      py:
+        - target: Django
+        - target: Flask-WTF
+      php:
+        - target: Symfony Form
+        - target: Laravel VerifyCsrfToken
+      cs:
+        - target: ASP.NET Core MVC
+        - target: ASP.NET Core minimal APIs
+      rb:
+        - target: 'skip_before_action :verify_authenticity_token'
+        - target: skip_forgery_protection
+        - target: 'protect_from_forgery with: :null_session'
+        - target: forgery protection config off
+        - target: 'protect_from_forgery except:'
+  - family: clickjacking-disabled
+    title: Clickjacking protection disabled
+    cwe:
+      - CWE-1021
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.clickjacking-disabled
+      java:
+        rules:
+          - java.clickjacking-disabled
+      kt:
+        rules:
+          - kt.clickjacking-disabled
+      py:
+        rules:
+          - py.clickjacking-disabled
+      go:
+        na: no mainstream in-code API; an absent frame header has no reliable in-code signal
+      php:
+        rules:
+          - php.clickjacking-disabled
+      cs:
+        rules:
+          - cs.clickjacking-disabled
+      rb:
+        rules:
+          - rb.clickjacking-disabled
+    depth:
+      js:
+        - target: helmet
+      java:
+        - target: Spring Security
+      kt:
+        - target: Spring Security
+      py:
+        - target: Django
+        - target: Flask-Talisman
+      php:
+        - target: header_remove
+        - target: Symfony Response headers
+      cs:
+        - target: ASP.NET Core antiforgery options
+        - target: response headers
+      rb:
+        - target: response headers
+        - target: default_headers
+        - target: CSP frame_ancestors
+        - target: SecureHeaders
+  - family: insecure-tempfile
+    title: Temporary file misuse
+    cwe:
+      - CWE-377
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.insecure-tempfile
+      java:
+        rules:
+          - java.insecure-tempfile
+      kt:
+        rules:
+          - kt.insecure-tempfile
+      py:
+        rules:
+          - py.insecure-tempfile
+      go:
+        rules:
+          - go.insecure-tempfile
+      php:
+        rules:
+          - php.insecure-tempfile
+      cs:
+        rules:
+          - cs.insecure-tempfile
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: fs
+        - target: os.tmpdir
+      java:
+        - target: java.io.File
+        - target: Guava Files
+      kt:
+        - target: java.io.File.createTempFile
+        - target: kotlin.io createTempFile
+      py:
+        - target: tempfile
+        - target: os.tempnam / os.tmpnam
+      go:
+        - target: os
+        - target: io/ioutil
+      php:
+        - target: fopen
+        - target: file_put_contents
+      cs:
+        - target: System.IO.Path
+  - family: weak-cipher
+    title: Weak encryption / insecure cipher / static IV (weak-cipher)
+    cwe:
+      - CWE-327
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.weak-cipher
+      java:
+        rules:
+          - java.weak-cipher
+      kt:
+        rules:
+          - kt.weak-cipher
+      py:
+        rules:
+          - py.weak-cipher
+      go:
+        rules:
+          - go.weak-cipher
+      php:
+        rules:
+          - php.weak-cipher
+      cs:
+        rules:
+          - cs.weak-cipher
+      rb:
+        rules:
+          - rb.weak-cipher
+    depth:
+      js:
+        - target: node:crypto
+        - target: crypto-js
+        - target: node-forge
+      java:
+        - target: JCA Cipher
+        - target: Bouncy Castle
+      kt:
+        - target: javax.crypto Cipher
+      py:
+        - target: PyCryptodome
+        - target: cryptography
+        - target: pyDes
+      go:
+        - target: crypto/des
+        - target: crypto/rc4
+        - target: golang.org/x/crypto/blowfish
+      php:
+        - target: OpenSSL
+        - target: mcrypt
+        - target: phpseclib
+      cs:
+        - target: System.Security.Cryptography
+        - target: CryptoServiceProvider classes
+        - target: BouncyCastle
+      rb:
+        - target: 'OpenSSL::Cipher.new'
+        - target: 'OpenSSL::Cipher::DES / RC4 / BF'
+        - target: AES ECB mode
+  - family: static-iv
+    title: Weak encryption / insecure cipher / static IV (static-iv)
+    cwe:
+      - CWE-329
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.static-iv
+      java:
+        rules:
+          - java.static-iv
+      kt:
+        rules:
+          - kt.static-iv
+      py:
+        rules:
+          - py.static-iv
+      go:
+        rules:
+          - go.static-iv
+      php:
+        rules:
+          - php.static-iv
+      cs:
+        rules:
+          - cs.static-iv
+      rb:
+        rules:
+          - rb.static-iv
+    depth:
+      js:
+        - target: node:crypto
+        - target: crypto-js
+      java:
+        - target: JCA IvParameterSpec
+        - target: JCA GCMParameterSpec
+      kt:
+        - target: javax.crypto IvParameterSpec
+        - target: GCMParameterSpec
+      py:
+        - target: PyCryptodome
+        - target: cryptography
+      go:
+        - target: crypto/cipher
+        - target: cipher.AEAD nonce
+      php:
+        - target: OpenSSL
+        - target: phpseclib
+      cs:
+        - target: System.Security.Cryptography
+        - target: BouncyCastle
+      rb:
+        - target: 'cipher.iv = literal'
+        - target: IV constant
+  - family: hardcoded-credential
+    title: Hard-coded secrets, credentials and crypto keys (hardcoded-credential)
+    cwe:
+      - CWE-798
+    owasp: A07:2021
+    languages:
+      js:
+        rules:
+          - js.hardcoded-credential
+      java:
+        rules:
+          - java.hardcoded-credential
+      kt:
+        rules:
+          - kt.hardcoded-credential
+      py:
+        rules:
+          - py.hardcoded-credential
+      go:
+        rules:
+          - go.hardcoded-credential
+      php:
+        rules:
+          - php.hardcoded-credential
+      cs:
+        rules:
+          - cs.hardcoded-credential
+      rb:
+        rules:
+          - rb.hardcoded-credential
+    depth:
+      js:
+        - target: variable declaration
+        - target: object literal
+        - target: property assignment
+      java:
+        - target: String constants
+        - target: JDBC DriverManager
+        - target: credential setters
+      kt:
+        - target: Kotlin val / const val
+        - target: property assignment
+      py:
+        - target: Django settings
+        - target: module constants
+        - target: DB driver arguments
+        - target: Flask config
+      go:
+        - target: variables and constants
+        - target: struct literals
+      php:
+        - target: variables / define
+        - target: config arrays
+        - target: PHPMailer
+        - target: PDO constructor
+      cs:
+        - target: string fields and locals
+        - target: options properties
+        - target: connection strings
+      rb:
+        - target: http_basic_authenticate_with
+        - target: credential pairs (SMTP / database)
+        - target: secret-named constant or variable
+        - target: hard-coded fallback credential
+  - family: hardcoded-crypto-key
+    title: Hard-coded secrets, credentials and crypto keys (hardcoded-crypto-key)
+    cwe:
+      - CWE-321
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.hardcoded-crypto-key
+      java:
+        rules:
+          - java.hardcoded-crypto-key
+      kt:
+        rules:
+          - kt.hardcoded-crypto-key
+      py:
+        rules:
+          - py.hardcoded-crypto-key
+      go:
+        rules:
+          - go.hardcoded-crypto-key
+      php:
+        rules:
+          - php.hardcoded-crypto-key
+      cs:
+        rules:
+          - cs.hardcoded-crypto-key
+      rb:
+        rules:
+          - rb.hardcoded-crypto-key
+    depth:
+      js:
+        - target: node:crypto
+        - target: jsonwebtoken
+        - target: crypto-js
+      java:
+        - target: JCA SecretKeySpec
+        - target: jjwt
+        - target: Auth0 java-jwt
+      kt:
+        - target: javax.crypto SecretKeySpec
+      py:
+        - target: PyCryptodome
+        - target: cryptography Fernet
+        - target: hmac
+        - target: PyJWT
+      go:
+        - target: crypto/aes
+        - target: crypto/hmac
+        - target: golang-jwt
+      php:
+        - target: OpenSSL
+        - target: hash_hmac
+        - target: firebase/php-jwt
+        - target: sodium
+      cs:
+        - target: SymmetricAlgorithm.Key
+        - target: HMAC
+        - target: SymmetricSecurityKey
+      rb:
+        - target: 'cipher.key = literal'
+        - target: secret_key_base / secret_token
+        - target: KEY constant
+        - target: JWT / HMAC / MessageEncryptor key
+        - target: hard-coded fallback key
+  - family: insecure-random
+    title: Insecure randomness
+    cwe:
+      - CWE-338
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.insecure-random
+      java:
+        rules:
+          - java.insecure-random
+      kt:
+        rules:
+          - kt.insecure-random
+      py:
+        rules:
+          - py.insecure-random
+      go:
+        rules:
+          - go.insecure-random
+      php:
+        rules:
+          - php.insecure-random
+      cs:
+        rules:
+          - cs.insecure-random
+      rb:
+        rules:
+          - rb.insecure-random
+    depth:
+      js:
+        - target: Math.random
+      java:
+        - target: java.util.Random
+        - target: Math.random
+        - target: ThreadLocalRandom
+        - target: Commons Lang RandomStringUtils
+      kt:
+        - target: kotlin.random.Random
+        - target: java.util.Random
+        - target: Math.random
+      py:
+        - target: random
+        - target: numpy.random
+      go:
+        - target: math/rand
+        - target: math/rand/v2
+      php:
+        - target: mt_rand / rand
+        - target: uniqid
+        - target: str_shuffle
+      cs:
+        - target: System.Random
+      rb:
+        - target: 'Kernel#rand / Random'
+        - target: 'Array#sample / shuffle'
+  - family: jwt-unverified
+    title: JWT misuse (unsigned / unverified / expiry off)
+    cwe:
+      - CWE-347
+    owasp: A07:2021
+    languages:
+      js:
+        rules:
+          - js.jwt-unverified
+      java:
+        rules:
+          - java.jwt-unverified
+      kt:
+        rules:
+          - kt.jwt-unverified
+      py:
+        rules:
+          - py.jwt-unverified
+      go:
+        rules:
+          - go.jwt-unverified
+      php:
+        rules:
+          - php.jwt-unverified
+      cs:
+        rules:
+          - cs.jwt-unverified
+      rb:
+        rules:
+          - rb.jwt-unverified
+    depth:
+      js:
+        - target: jsonwebtoken
+        - target: jose
+      java:
+        - target: jjwt
+        - target: Auth0 java-jwt
+        - target: Nimbus JOSE + JWT
+      kt:
+        - target: jjwt
+        - target: auth0 java-jwt
+      py:
+        - target: PyJWT
+        - target: python-jose
+        - target: Authlib
+      go:
+        - target: golang-jwt
+        - target: lestrrat-go/jwx
+      php:
+        - target: firebase/php-jwt
+        - target: lcobucci/jwt
+      cs:
+        - target: TokenValidationParameters
+        - target: JwtSecurityTokenHandler
+        - target: JWT.Net
+      rb:
+        - target: JWT.decode verify false
+        - target: algorithm none
+        - target: 'verify_expiration: false'
+  - family: plaintext-password-compare
+    title: Plaintext password storage / compare
+    cwe:
+      - CWE-256
+    owasp: A07:2021
+    languages:
+      js:
+        rules:
+          - js.plaintext-password-compare
+      java:
+        rules:
+          - java.plaintext-password-compare
+      kt:
+        rules:
+          - kt.plaintext-password-compare
+      py:
+        rules:
+          - py.plaintext-password-compare
+      go:
+        rules:
+          - go.plaintext-password-compare
+      php:
+        rules:
+          - php.plaintext-password-compare
+      cs:
+        rules:
+          - cs.plaintext-password-compare
+      rb:
+        rules:
+          - rb.plaintext-password-compare
+    depth:
+      js:
+        - target: equality comparison
+      java:
+        - target: String.equals
+      kt:
+        - target: String equality
+      py:
+        - target: model attribute
+        - target: DB row / dict
+      go:
+        - target: == comparison
+        - target: crypto/subtle
+      php:
+        - target: model property
+        - target: row array
+        - target: strcmp / hash_equals
+      cs:
+        - target: string equality
+      rb:
+        - target: 'password =='
+        - target: secure_compare
+        - target: find_by password
+  - family: insecure-cookie
+    title: Session cookie flags (Secure / HttpOnly)
+    cwe:
+      - CWE-614
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.insecure-cookie
+      java:
+        rules:
+          - java.insecure-cookie
+      kt:
+        rules:
+          - kt.insecure-cookie
+      py:
+        rules:
+          - py.insecure-cookie
+      go:
+        rules:
+          - go.insecure-cookie
+      php:
+        rules:
+          - php.insecure-cookie
+      cs:
+        rules:
+          - cs.insecure-cookie
+      rb:
+        rules:
+          - rb.insecure-cookie
+    depth:
+      js:
+        - target: express
+        - target: express-session
+        - target: cookie-session
+        - target: Koa
+      java:
+        - target: Servlet Cookie
+        - target: Spring ResponseCookie
+      kt:
+        - target: Servlet Cookie
+        - target: Spring ResponseCookie
+        - target: Ktor
+      py:
+        - target: Django settings
+        - target: set_cookie
+        - target: Flask config
+        - target: FastAPI / Starlette
+      go:
+        - target: net/http
+        - target: gin
+        - target: gorilla/sessions
+      php:
+        - target: setcookie
+        - target: session ini settings
+        - target: Laravel cookie()
+        - target: Symfony Cookie
+        - target: session_set_cookie_params
+      cs:
+        - target: ASP.NET Core CookieOptions
+        - target: System.Web HttpCookie
+        - target: web.config httpCookies
+          na: covered by the config rule iac.aspnet-config (httpOnlyCookies / requireSSL)
+      rb:
+        - target: session_store
+        - target: cookies_same_site_protection
+        - target: Rack::Session::Cookie
+        - target: cookies jar
+        - target: auth cookie without HttpOnly
+  - family: cleartext-http
+    title: Cleartext HTTP
+    cwe:
+      - CWE-319
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.cleartext-http
+      java:
+        rules:
+          - java.cleartext-http
+      kt:
+        rules:
+          - kt.cleartext-http
+      py:
+        rules:
+          - py.cleartext-http
+      go:
+        rules:
+          - go.cleartext-http
+      php:
+        rules:
+          - php.cleartext-http
+      cs:
+        rules:
+          - cs.cleartext-http
+      rb:
+        rules:
+          - rb.cleartext-http
+          - rb.cleartext-http-production
+    depth:
+      js:
+        - target: fetch
+        - target: axios
+        - target: node:http
+        - target: got
+      java:
+        - target: java.net.URL
+        - target: Apache HttpClient
+        - target: Spring RestTemplate
+        - target: OkHttp
+        - target: java.net.http HttpClient
+      kt:
+        - target: java.net.URL
+        - target: OkHttp
+        - target: Ktor HttpClient
+      py:
+        - target: requests
+        - target: urllib
+        - target: httpx
+        - target: aiohttp
+      go:
+        - target: net/http
+        - target: resty
+      php:
+        - target: file_get_contents
+        - target: cURL
+        - target: Guzzle
+        - target: Laravel Http
+      cs:
+        - target: WebClient
+        - target: HttpClient
+        - target: WebRequest
+      rb:
+        - target: config.force_ssl
+        - target: production.rb without force_ssl
+        - target: Net::HTTP
+        - target: HTTParty
+        - target: Faraday
+        - target: RestClient
+        - target: open-uri
+        - target: Excon
+  - family: mass-assignment
+    title: Mass assignment
+    cwe:
+      - CWE-915
+    owasp: A08:2021
+    languages:
+      js:
+        rules:
+          - js.mass-assignment
+      java:
+        rules:
+          - java.mass-assignment
+      kt:
+        rules:
+          - kt.mass-assignment
+      py:
+        rules:
+          - py.mass-assignment
+      go:
+        rules:
+          - go.mass-assignment
+      php:
+        rules:
+          - php.mass-assignment
+      cs:
+        rules:
+          - cs.mass-assignment
+      rb:
+        rules:
+          - rb.mass-assignment
+    depth:
+      js:
+        - target: Mongoose
+        - target: Sequelize
+        - target: Object.assign
+        - target: Prisma
+        - target: TypeORM
+      java:
+        - target: Spring Data repositories
+        - target: JPA EntityManager
+      kt:
+        - target: Spring Data repositories
+        - target: JPA EntityManager
+      py:
+        - target: Django ORM
+        - target: SQLAlchemy
+        - target: Django ModelForm
+        - target: Django REST framework
+      go:
+        - target: gin
+        - target: echo
+        - target: encoding/json
+      php:
+        - target: Laravel Eloquent
+        - target: Eloquent $guarded = []
+      cs:
+        - target: ASP.NET Core MVC
+        - target: ASP.NET MVC 5
+        - target: EF Core SetValues
+      rb:
+        - target: 'permit!'
+        - target: to_unsafe_h
+        - target: attr_accessible
+  - family: autoescape-disabled
+    title: Output encoding / auto-escaping disabled
+    cwe:
+      - CWE-116
+    owasp: A03:2021
+    languages:
+      js:
+        rules:
+          - js.autoescape-disabled
+      java:
+        rules:
+          - java.autoescape-disabled
+      kt:
+        rules:
+          - kt.autoescape-disabled
+      py:
+        rules:
+          - py.autoescape-disabled
+      go:
+        na: template.HTML would duplicate go.xss
+      php:
+        rules:
+          - php.autoescape-disabled
+      cs:
+        rules:
+          - cs.autoescape-disabled
+      rb:
+        rules:
+          - rb.autoescape-disabled
+    depth:
+      js:
+        - target: React
+        - target: Handlebars
+      java:
+        - target: FreeMarker
+        - target: Pebble
+      kt:
+        - target: FreeMarker
+      py:
+        - target: Jinja2
+        - target: Django templates
+      php:
+        - target: Twig
+        - target: Laravel Blade
+          na: 'Blade templates are not PHP code to the scanner: a .blade.php file parses under tree-sitter-php as ONE opaque `text` node (probed: `<div>{!! $user->bio !!}</div>` -> program(text "<div>{!! $user->bio !!}</div>...")), so no php pattern can match `{!! $x !!}` inside it. Needs an engine change: a Blade template grammar / template-file scanning (same scope limit as cs Razor views).'
+      cs:
+        - target: HtmlString
+        - target: MvcHtmlString
+      rb:
+        - target: Haml
+        - target: Slim
+        - target: ActiveSupport JSON encoding
+  - family: debug-enabled
+    title: Debug mode / permissive hosts (misconfiguration in code) (debug-enabled)
+    cwe:
+      - CWE-489
+      - CWE-20
+    owasp: A05:2021
+    severity-note: "cs.aspx-validate-request-off is high: a Web Forms page with request validation off accepts markup in every field"
+    languages:
+      js:
+        rules:
+          - js.debug-enabled
+      java:
+        rules:
+          - java.debug-enabled
+      kt:
+        rules:
+          - kt.debug-enabled
+      py:
+        rules:
+          - py.debug-enabled
+      go:
+        rules:
+          - go.debug-enabled
+      php:
+        rules:
+          - php.debug-enabled
+      cs:
+        rules:
+          - cs.debug-enabled
+          - cs.aspx-validate-request-off
+          - cs.aspx-event-validation-off
+      rb:
+        rules:
+          - rb.debug-enabled
+    depth:
+      js:
+        - target: express
+        - target: errorhandler
+      java:
+        - target: Android WebView
+        - target: Spring Security
+      kt:
+        - target: Android WebView
+        - target: Spring Security
+      py:
+        - target: Django
+        - target: Flask
+        - target: FastAPI / Starlette
+      go:
+        - target: gin
+        - target: echo
+        - target: net/http/pprof
+      php:
+        - target: display_errors
+        - target: Laravel app.debug
+        - target: Symfony Kernel
+      cs:
+        - target: ASP.NET Core
+        - target: web.config
+          na: covered by the config rule iac.aspnet-config (compilation debug, customErrors off, trace)
+        - target: Web Forms page directives
+      rb:
+        - target: consider_all_requests_local
+        - target: better_errors / web-console
+        - target: Sinatra show_exceptions
+  - family: permissive-hosts
+    title: Debug mode / permissive hosts (misconfiguration in code) (permissive-hosts)
+    cwe:
+      - CWE-183
+    owasp: A05:2021
+    languages:
+      js:
+        na: no framework-level allowed-hosts list in code
+      java:
+        na: no framework-level allowed-hosts list in code
+      kt:
+        na: no framework-level allowed-hosts list in code
+      py:
+        rules:
+          - py.permissive-hosts
+      go:
+        na: no framework-level allowed-hosts list in code
+      php:
+        na: no framework-level allowed-hosts list in code
+      cs:
+        na: "ASP.NET host filtering is configured in appsettings.json: iac.allowed-hosts-wildcard"
+      rb:
+        rules:
+          - rb.permissive-hosts
+    depth:
+      py:
+        - target: Django
+        - target: Starlette TrustedHostMiddleware
+      rb:
+        - target: config.hosts
+        - target: host_authorization
+  - family: cors-permissive
+    title: Permissive CORS (wildcard origin)
+    cwe:
+      - CWE-942
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.cors-permissive
+      java:
+        rules:
+          - java.cors-permissive
+      kt:
+        rules:
+          - kt.cors-permissive
+      py:
+        rules:
+          - py.cors-permissive
+      go:
+        rules:
+          - go.cors-permissive
+      php:
+        rules:
+          - php.cors-permissive
+      cs:
+        rules:
+          - cs.cors-permissive
+      rb:
+        rules:
+          - rb.cors-permissive
+    depth:
+      js:
+        - target: cors
+        - target: express
+        - target: socket.io
+      java:
+        - target: Spring CorsRegistry
+        - target: Spring CorsConfiguration
+        - target: Servlet API
+        - target: Spring @CrossOrigin
+      kt:
+        - target: Spring MVC CorsRegistry
+        - target: Spring CorsConfiguration
+        - target: Spring @CrossOrigin
+        - target: Ktor
+      py:
+        - target: django-cors-headers
+        - target: Flask-CORS
+        - target: manual header
+        - target: FastAPI / Starlette
+      go:
+        - target: net/http
+        - target: gin-contrib/cors
+        - target: rs/cors
+        - target: echo
+      php:
+        - target: header()
+        - target: Laravel cors config
+        - target: Symfony Response headers
+      cs:
+        - target: ASP.NET Core CORS policy
+        - target: response headers
+        - target: ASP.NET Web API EnableCors
+      rb:
+        - target: rack-cors
+        - target: manual header
+  - family: unsafe-memory
+    title: Unsafe memory
+    cwe:
+      - CWE-787
+    owasp: A04:2021
+    languages:
+      js:
+        na: covered by js.tainted-allocation (Buffer.allocUnsafe)
+      java:
+        rules:
+          - java.unsafe-memory
+      kt:
+        rules:
+          - kt.unsafe-memory
+      py:
+        rules:
+          - py.unsafe-memory
+      go:
+        rules:
+          - go.unsafe-memory
+      php:
+        rules:
+          - php.unsafe-memory
+      cs:
+        rules:
+          - cs.unsafe-memory
+      rb:
+        na: no pointer arithmetic or raw buffers in Ruby; native calls through Fiddle / FFI are out of scope
+    depth:
+      java:
+        - target: sun.misc.Unsafe
+      kt:
+        - target: sun.misc.Unsafe
+      py:
+        - target: ctypes
+      go:
+        - target: unsafe
+        - target: cgo
+      php:
+        - target: FFI
+      cs:
+        - target: Marshal
+        - target: stackalloc
+        - target: Buffer.MemoryCopy
+        - target: System.Runtime.CompilerServices.Unsafe
+  - family: grpc-insecure
+    title: gRPC without transport security
+    cwe:
+      - CWE-319
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.grpc-insecure
+      java:
+        rules:
+          - java.grpc-insecure
+      kt:
+        rules:
+          - kt.grpc-insecure
+      py:
+        rules:
+          - py.grpc-insecure
+      go:
+        rules:
+          - go.grpc-insecure
+      php:
+        rules:
+          - php.grpc-insecure
+      cs:
+        rules:
+          - cs.grpc-insecure
+      rb:
+        rules:
+          - rb.grpc-insecure
+    depth:
+      js:
+        - target: "@grpc/grpc-js"
+      java:
+        - target: grpc-java ManagedChannelBuilder
+        - target: grpc-java NettyChannelBuilder
+        - target: grpc-java ServerBuilder
+      kt:
+        - target: grpc-java
+      py:
+        - target: grpcio
+      go:
+        - target: grpc-go
+      php:
+        - target: grpc/grpc
+      cs:
+        - target: Grpc.Core
+        - target: Grpc.Net.Client
+      rb:
+        - target: grpc Stub
+        - target: grpc RpcServer
+  - family: websocket-origin
+    title: WebSocket origin check disabled
+    cwe:
+      - CWE-1385
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.websocket-origin
+      java:
+        rules:
+          - java.websocket-origin
+      kt:
+        rules:
+          - kt.websocket-origin
+      py:
+        rules:
+          - py.websocket-origin
+      go:
+        rules:
+          - go.websocket-origin
+      php:
+        na: no mainstream in-process WebSocket server API
+      cs:
+        na: ASP.NET Core origin checks live in middleware options, not a recognisable call
+      rb:
+        rules:
+          - rb.websocket-origin
+    depth:
+      js:
+        - target: ws
+        - target: socket.io
+      java:
+        - target: Spring WebSocket
+        - target: Spring STOMP
+        - target: Jakarta WebSocket
+      kt:
+        - target: Spring WebSocket
+      py:
+        - target: Django Channels
+        - target: websockets
+      go:
+        - target: gorilla/websocket
+        - target: coder/websocket
+      rb:
+        - target: ActionCable
+  - family: role-from-request
+    title: Privilege escalation (role / admin field from request)
+    cwe:
+      - CWE-269
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.role-from-request
+      java:
+        rules:
+          - java.role-from-request
+      kt:
+        rules:
+          - kt.role-from-request
+      py:
+        rules:
+          - py.role-from-request
+      go:
+        rules:
+          - go.role-from-request
+      php:
+        rules:
+          - php.role-from-request
+      cs:
+        rules:
+          - cs.role-from-request
+      rb:
+        rules:
+          - rb.role-from-request
+    depth:
+      js:
+        - target: property assignment
+        - target: object literal
+      java:
+        - target: Servlet API
+        - target: Spring MVC
+      kt:
+        - target: Servlet API
+      py:
+        - target: model attribute
+        - target: Django ORM
+      go:
+        - target: net/http
+        - target: gin
+      php:
+        - target: model property
+        - target: attribute array
+      cs:
+        - target: ASP.NET request data
+        - target: ASP.NET Core Identity
+      rb:
+        - target: permit privilege key
+        - target: privilege attribute write
+        - target: privilege keyword write
+  - family: cert-validation-disabled
+    title: Improper certificate validation
+    cwe:
+      - CWE-295
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.cert-validation-disabled
+      java:
+        rules:
+          - java.cert-validation-disabled
+      kt:
+        rules:
+          - kt.cert-validation-disabled
+      py:
+        rules:
+          - py.cert-validation-disabled
+      go:
+        rules:
+          - go.cert-validation-disabled
+      php:
+        rules:
+          - php.cert-validation-disabled
+      cs:
+        rules:
+          - cs.cert-validation-disabled
+      rb:
+        rules:
+          - rb.cert-validation-disabled
+    depth:
+      js:
+        - target: node:https
+        - target: request
+        - target: NODE_TLS_REJECT_UNAUTHORIZED
+      java:
+        - target: HttpsURLConnection
+        - target: Apache HttpClient
+        - target: X509TrustManager
+        - target: OkHttp
+      kt:
+        - target: HttpsURLConnection
+        - target: OkHttp
+        - target: X509TrustManager
+        - target: Apache HttpClient
+      py:
+        - target: requests
+        - target: ssl
+        - target: httpx
+        - target: urllib3
+        - target: aiohttp
+      go:
+        - target: crypto/tls
+      php:
+        - target: cURL
+        - target: stream context
+        - target: Guzzle
+        - target: Symfony HttpClient
+        - target: Laravel Http
+      cs:
+        - target: ServicePointManager
+        - target: HttpClientHandler
+        - target: SslStream
+      rb:
+        - target: Net::HTTP
+        - target: OpenSSL::SSL
+        - target: Faraday
+        - target: HTTParty
+        - target: RestClient
+        - target: Excon
+        - target: Typhoeus
+  - family: weak-tls-version
+    title: TLS misconfiguration (obsolete versions)
+    cwe:
+      - CWE-326
+    owasp: A02:2021
+    languages:
+      js:
+        rules:
+          - js.weak-tls-version
+      java:
+        rules:
+          - java.weak-tls-version
+      kt:
+        rules:
+          - kt.weak-tls-version
+      py:
+        rules:
+          - py.weak-tls-version
+      go:
+        rules:
+          - go.weak-tls-version
+      php:
+        rules:
+          - php.weak-tls-version
+      cs:
+        rules:
+          - cs.weak-tls-version
+      rb:
+        rules:
+          - rb.weak-tls-version
+    depth:
+      js:
+        - target: node:tls
+      java:
+        - target: JCA SSLContext
+        - target: SSLSocket / SSLEngine
+        - target: OkHttp
+      kt:
+        - target: SSLContext
+        - target: OkHttp
+      py:
+        - target: ssl
+        - target: pyOpenSSL
+      go:
+        - target: crypto/tls
+      php:
+        - target: stream socket crypto
+        - target: cURL
+        - target: stream context crypto_method
+      cs:
+        - target: ServicePointManager
+        - target: SslStream
+      rb:
+        - target: OpenSSL::SSL::SSLContext
+        - target: Net::HTTP
+        - target: Faraday
+        - target: HTTParty
+        - target: RestClient
+  - family: route-missing-authz
+    title: Missing authorization / unauthenticated routes (heuristic) (route-missing-authz)
+    cwe:
+      - CWE-862
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.route-missing-authz
+      java:
+        rules:
+          - java.route-missing-authz
+      kt:
+        rules:
+          - kt.route-missing-authz
+      py:
+        rules:
+          - py.route-missing-authz
+      go:
+        rules:
+          - go.route-missing-authz
+      php:
+        rules:
+          - php.route-missing-authz
+      cs:
+        rules:
+          - cs.route-missing-authz
+      rb:
+        todo: "Ruby Phase 2: Rails route model"
+    depth:
+      js:
+        - target: express
+        - target: NestJS
+        - target: Fastify
+      java:
+        - target: Spring MVC
+        - target: JAX-RS
+      kt:
+        - target: Spring MVC
+        - target: Ktor
+      py:
+        - target: Flask
+        - target: FastAPI
+        - target: Django
+      go:
+        - target: gin
+        - target: echo
+        - target: net/http
+        - target: gorilla/mux
+        - target: chi
+      php:
+        - target: Laravel routes
+        - target: Symfony routes
+        - target: Slim routes
+      cs:
+        - target: ASP.NET Core MVC
+        - target: ASP.NET Core minimal APIs
+  - family: route-unauthenticated
+    title: Missing authorization / unauthenticated routes (heuristic) (route-unauthenticated)
+    cwe:
+      - CWE-306
+    owasp: A07:2021
+    languages:
+      js:
+        rules:
+          - js.route-unauthenticated
+      java:
+        rules:
+          - java.route-unauthenticated
+      kt:
+        rules:
+          - kt.route-unauthenticated
+      py:
+        rules:
+          - py.route-unauthenticated
+      go:
+        rules:
+          - go.route-unauthenticated
+      php:
+        rules:
+          - php.route-unauthenticated
+      cs:
+        rules:
+          - cs.route-unauthenticated
+      rb:
+        todo: "Ruby Phase 2: Rails route model"
+    depth:
+      js:
+        - target: express
+        - target: NestJS
+        - target: Fastify
+      java:
+        - target: Spring MVC
+        - target: JAX-RS
+      kt:
+        - target: Spring MVC
+        - target: Ktor
+      py:
+        - target: Flask
+        - target: FastAPI
+        - target: Django
+      go:
+        - target: gin
+        - target: echo
+        - target: net/http
+        - target: gorilla/mux
+        - target: chi
+      php:
+        - target: Laravel routes
+        - target: Symfony routes
+        - target: Slim routes
+      cs:
+        - target: ASP.NET Core MVC
+        - target: ASP.NET Core minimal APIs
+  - family: csrf-missing
+    title: CSRF protection missing (route model, heuristic)
+    cwe:
+      - CWE-352
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.csrf-missing
+      java:
+        rules:
+          - java.csrf-missing
+      kt:
+        rules:
+          - kt.csrf-missing
+      py:
+        rules:
+          - py.csrf-missing
+      go:
+        rules:
+          - go.csrf-missing
+      php:
+        rules:
+          - php.csrf-missing
+      cs:
+        rules:
+          - cs.csrf-missing
+          - cs.view-form-no-antiforgery
+      rb:
+        todo: "Ruby Phase 2: Rails route model"
+    depth:
+      js:
+        - target: express
+        - target: Fastify
+      java:
+        - target: Spring MVC
+        - target: Servlet API
+          na: "java.csrf-missing is a route: rule (a rule is exactly one of pattern / taint / route, loader.ts), and the Java route model declares only Spring mapping annotations (packages/rules-engine/src/languages/java.ts routeSpecs: one spec, framework spring, GetMapping/PostMapping/...). HttpServlet.doPost / doPut / doDelete are not routes to the engine, so expressing them needs a servlet routeSpec in the executor (engine .ts change) or a second rule id in the family - both outside a pack-only change."
+      kt:
+        - target: Spring MVC
+        - target: Ktor
+          na: "Ktor routes are recognised since depth phase 5 (kotlin.ts ktor route spec), but Ktor apps keep sessions in call.sessions and rely on SameSite cookies or a CSRF plugin (install(CSRF)); kt.csrf-missing keys on the servlet session ($R.getSession(...)), so a Ktor-shaped precondition would need its own session idiom and plugin guard — left na."
+      py:
+        - target: Flask
+        - target: Django
+          na: CsrfViewMiddleware is on by default; disabling it is py.csrf-disabled
+      go:
+        - target: gin
+        - target: net/http
+        - target: gorilla/mux
+        - target: chi
+      php:
+        - target: mysqli
+        - target: PDO
+        - target: Slim routes
+      cs:
+        - target: ASP.NET Core MVC
+        - target: ASP.NET Core Identity
+        - target: Razor Pages
+        - target: MVC Html.BeginForm
+        - target: Web Forms <form>
+  - family: session-fixation
+    title: Session fixation (heuristic)
+    cwe:
+      - CWE-384
+    owasp: A07:2021
+    languages:
+      js:
+        rules:
+          - js.session-fixation
+      java:
+        rules:
+          - java.session-fixation
+      kt:
+        rules:
+          - kt.session-fixation
+      py:
+        rules:
+          - py.session-fixation
+      go:
+        rules:
+          - go.session-fixation
+      php:
+        rules:
+          - php.session-fixation
+      cs:
+        rules:
+          - cs.session-fixation
+      rb:
+        todo: "Ruby Phase 2: Rails route model"
+    depth:
+      js:
+        - target: express-session
+        - target: koa-session
+      java:
+        - target: Spring MVC
+        - target: Servlet API
+      kt:
+        - target: Spring MVC
+      py:
+        - target: Flask
+        - target: Django
+      go:
+        - target: gorilla/sessions
+        - target: scs
+      php:
+        - target: $_SESSION
+        - target: Laravel session
+        - target: Symfony session
+      cs:
+        - target: System.Web SessionState
+  - family: rate-limit-missing
+    title: Missing rate limiting on authentication routes (heuristic)
+    cwe:
+      - CWE-307
+    owasp: A07:2021
+    languages:
+      js:
+        rules:
+          - js.rate-limit-missing
+      java:
+        rules:
+          - java.rate-limit-missing
+      kt:
+        rules:
+          - kt.rate-limit-missing
+      py:
+        rules:
+          - py.rate-limit-missing
+      go:
+        rules:
+          - go.rate-limit-missing
+      php:
+        rules:
+          - php.rate-limit-missing
+      cs:
+        rules:
+          - cs.rate-limit-missing
+      rb:
+        todo: "Ruby Phase 2: Rails route model"
+    depth:
+      js:
+        - target: express
+        - target: NestJS
+      java:
+        - target: Spring MVC
+        - target: JAX-RS
+      kt:
+        - target: Spring MVC
+        - target: Ktor
+      py:
+        - target: Flask
+        - target: FastAPI
+        - target: Django
+      go:
+        - target: gin
+        - target: echo
+        - target: net/http
+        - target: gorilla/mux
+        - target: chi
+      php:
+        - target: Laravel routes
+        - target: Symfony routes
+      cs:
+        - target: ASP.NET Core MVC
+        - target: ASP.NET Core minimal APIs
+  - family: idor-candidate
+    title: IDOR candidates (heuristic)
+    cwe:
+      - CWE-639
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.idor-candidate
+      java:
+        rules:
+          - java.idor-candidate
+      kt:
+        rules:
+          - kt.idor-candidate
+      py:
+        rules:
+          - py.idor-candidate
+      go:
+        rules:
+          - go.idor-candidate
+      php:
+        rules:
+          - php.idor-candidate
+      cs:
+        rules:
+          - cs.idor-candidate
+      rb:
+        todo: "Ruby Phase 2: Rails route model"
+    depth:
+      js:
+        - target: Mongoose
+        - target: Sequelize
+        - target: Prisma
+        - target: TypeORM
+      java:
+        - target: Spring Data repositories
+        - target: JPA EntityManager
+      kt:
+        - target: Spring Data repositories
+      py:
+        - target: Flask-SQLAlchemy
+        - target: Django ORM
+        - target: SQLAlchemy
+      go:
+        - target: gorm
+        - target: sqlx
+        - target: database/sql
+      php:
+        - target: Laravel Eloquent
+        - target: Doctrine repository
+      cs:
+        - target: EF Core DbSet
+        - target: repository pattern
+        - target: Dapper
+  - family: user-enumeration
+    title: User enumeration (heuristic)
+    cwe:
+      - CWE-204
+    owasp: A07:2021
+    languages:
+      js:
+        rules:
+          - js.user-enumeration
+      java:
+        rules:
+          - java.user-enumeration
+      kt:
+        rules:
+          - kt.user-enumeration
+      py:
+        rules:
+          - py.user-enumeration
+      go:
+        rules:
+          - go.user-enumeration
+      php:
+        rules:
+          - php.user-enumeration
+      cs:
+        rules:
+          - cs.user-enumeration
+      rb:
+        todo: "Ruby Phase 2: Rails route model"
+    depth:
+      js:
+        - target: express
+      java:
+        - target: Spring MVC
+      kt:
+        - target: Spring MVC
+      py:
+        - target: Flask
+        - target: Django
+      go:
+        - target: gin
+        - target: net/http
+      php:
+        - target: Laravel routes
+        - target: Symfony routes
+      cs:
+        - target: ASP.NET Core MVC
+  - family: toctou-file
+    title: TOCTOU on files (heuristic)
+    cwe:
+      - CWE-367
+    owasp: A04:2021
+    languages:
+      js:
+        rules:
+          - js.toctou-file
+      java:
+        rules:
+          - java.toctou-file
+      kt:
+        rules:
+          - kt.toctou-file
+      py:
+        rules:
+          - py.toctou-file
+      go:
+        rules:
+          - go.toctou-file
+      php:
+        rules:
+          - php.toctou-file
+      cs:
+        rules:
+          - cs.toctou-file
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: fs
+        - target: fs.promises
+      java:
+        - target: java.io.File
+        - target: java.nio.file
+      kt:
+        - target: java.io.File
+        - target: java.nio.file
+      py:
+        - target: os.path
+        - target: pathlib
+      go:
+        - target: os
+      php:
+        - target: PHP filesystem functions
+      cs:
+        - target: System.IO.File
+  - family: unkeyed-header-reflection
+    title: Cache poisoning via unkeyed forwarding headers (heuristic)
+    cwe:
+      - CWE-444
+    owasp: A05:2021
+    languages:
+      js:
+        rules:
+          - js.unkeyed-header-reflection
+      java:
+        rules:
+          - java.unkeyed-header-reflection
+      kt:
+        rules:
+          - kt.unkeyed-header-reflection
+      py:
+        rules:
+          - py.unkeyed-header-reflection
+      go:
+        rules:
+          - go.unkeyed-header-reflection
+      php:
+        rules:
+          - php.unkeyed-header-reflection
+      cs:
+        rules:
+          - cs.unkeyed-header-reflection
+      rb:
+        todo: "Ruby Phase 5: ledgered (spec §5.4)"
+    depth:
+      js:
+        - target: express
+      java:
+        - target: Servlet API
+        - target: Spring MVC
+          na: "param-annotation sources match the bare annotation name only (schema.ts ParamAnnotationClause: the annotation's arguments are never read), so { param-annotation: RequestHeader } would taint EVERY @RequestHeader parameter, not just X-Forwarded-Host, and the rule's sinks are setHeader / addHeader / sendRedirect / getWriter().write - echoing a correlation id (@RequestHeader(\"X-Request-Id\") -> response.setHeader(\"X-Request-Id\", id)) is a common benign pattern that would be flagged. Sink-clause context operators are not applied to taint sinks (only rule-level filters, summary.ts), so the exclusion cannot be scoped. request.getHeader(\"X-Forwarded-Host\") remains covered (Servlet API)."
+      kt:
+        - target: Servlet API
+      py:
+        - target: Django
+        - target: Flask
+      go:
+        - target: net/http
+        - target: gin
+      php:
+        - target: header()
+        - target: echo
+        - target: Symfony Request host
+          na: getHost() / getSchemeAndHttpHost() only reflect X-Forwarded-Host when trusted proxies/headers are configured (Request::setTrustedProxies in public/index.php or framework.trusted_headers in YAML), which is a different file from the reflecting controller. The engine's only cross-file gate (if-project-contains) is rule-wide and would silence the rule's existing $_SERVER X-Forwarded-* sources on every project without that config; source clauses carry no context operators. Without the gate, getHost() is the keyed Host header (host-header-injection's job), so reporting it here unconditionally would be an FP.
+      cs:
+        - target: ASP.NET Core MVC
+  - family: zip-slip
+    title: Zip slip
+    cwe:
+      - CWE-22
+    owasp: A01:2021
+    languages:
+      js:
+        rules:
+          - js.zip-slip
+      java:
+        rules:
+          - java.zip-slip
+      kt:
+        rules:
+          - kt.zip-slip
+      py:
+        rules:
+          - py.zip-slip
+      go:
+        rules:
+          - go.zip-slip
+      php:
+        rules:
+          - php.zip-slip
+      cs:
+        rules:
+          - cs.zip-slip
+      rb:
+        rules:
+          - rb.zip-slip
+    depth:
+      js:
+        - target: unzipper
+        - target: yauzl
+        - target: adm-zip
+        - target: tar-stream
+        - target: adm-zip extractAllTo
+          na: adm-zip's own extractAllTo / extractEntryTo sanitise entry names since 0.4.11 (version check is SCA)
+      java:
+        - target: java.util.zip
+        - target: java.util.jar
+        - target: Apache Commons Compress
+      kt:
+        - target: java.util.zip
+        - target: Apache Commons Compress
+      py:
+        - target: zipfile
+        - target: tarfile
+        - target: extractall
+      go:
+        - target: archive/zip
+        - target: archive/tar
+      php:
+        - target: ZipArchive
+        - target: PharData
+          na: "PharData entries are reached by foreach over the archive (`foreach (new RecursiveIteratorIterator($phar) as $file)`), and the php executor binds no taint through foreach (assignmentSpecs: assignment_expression only), so a PharData source cannot reach $file. The only alternative is a source on bare `$F->getFilename()` / `$F->getPathname()`, which cannot be scoped to a PharData receiver (source clauses take no constraints and no context operators; a rule-level function-contains would also filter the ZipArchive sinks) and would fire on every DirectoryIterator / SplFileInfo copy loop that writes `$dest . '/' . $file->getFilename()`."
+      cs:
+        - target: System.IO.Compression
+        - target: SharpZipLib
+        - target: SharpCompress
+      rb:
+        - target: rubyzip
+        - target: "Gem::Package::TarReader"
+  - family: webview-code-loading
+    title: WebView code loading (Android)
+    cwe:
+      - CWE-749
+    owasp: A03:2021
+    languages:
+      js:
+        na: "n/a (Android WebView API: JVM only)"
+      java:
+        rules:
+          - java.webview-code-loading
+      kt:
+        rules:
+          - kt.webview-code-loading
+      py:
+        na: "n/a (Android WebView API: JVM only)"
+      go:
+        na: "n/a (Android WebView API: JVM only)"
+      php:
+        na: "n/a (Android WebView API: JVM only)"
+      cs:
+        na: "n/a (Android WebView API: JVM only)"
+      rb:
+        na: "n/a (Android WebView API: JVM only)"
+    depth:
+      java:
+        - target: Android WebView
+      kt:
+        - target: Android WebView

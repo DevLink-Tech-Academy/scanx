@@ -1,0 +1,11 @@
+# The scanx worker image (ci/docker/Dockerfile) copies the repository; never secrets,
+# work directories, local installs or builds.
+**/.env
+**/.env.*
+**/*.env
+**/.scanx-work
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+**/scanx-docker

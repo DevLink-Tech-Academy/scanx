@@ -1,0 +1,1405 @@
+# Shared source set (Plan 7 Task 2): every taint rule in this pack inherits
+# these (a rule opts out with `inherit-sources: false`). Rules list only what is
+# specific to them — sinks, sanitizers, and (java) parameter-annotation sources,
+# which extends-sources cannot carry.
+extends-sources:
+  languages: [go]
+  sources:
+    - { pattern: "$R.URL.Query().Get($X)" }
+    - { pattern: "$R.FormValue($X)" }
+    - { pattern: "$R.PostFormValue($X)" }
+    - { pattern: "$R.Header.Get($X)" }
+    - { pattern: "$R.URL.Path" }
+    # gin / echo request context by its conventional names (c / ctx): a bare
+    # $C.Query would also match db.Query and taint every query result.
+    - { pattern: "c.Query($X)" }
+    - { pattern: "ctx.Query($X)" }
+    - { pattern: "c.DefaultQuery($X, $D)" }
+    - { pattern: "c.Param($X)" }
+    - { pattern: "ctx.Param($X)" }
+    - { pattern: "c.PostForm($X)" }
+    - { pattern: "ctx.PostForm($X)" }
+    - { pattern: "c.GetHeader($X)" }
+    - { pattern: "c.QueryParam($X)" }
+    - { pattern: "c.FormValue($X)" }
+    - { pattern: "mux.Vars($R)" }
+rules:
+  - id: go.cmd-injection
+    severity: critical
+    languages: [go]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    message: User-controlled data reaches process execution
+    fix: Pass arguments as a fixed list to exec.Command; never route user input through a shell.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "exec.Command($DATA, ...)" }
+        - { pattern: "exec.CommandContext($CTX, $DATA, ...)" }
+        # A tainted program path (argv entries of a fixed program are plain arguments).
+        - { pattern: "os.StartProcess($DATA, ...)" }
+        - { pattern: "syscall.Exec($DATA, ...)" }
+        - { pattern: "syscall.ForkExec($DATA, ...)" }
+  - id: go.shell-injection
+    severity: critical
+    languages: [go]
+    cwe: CWE-78
+    owasp: "A03:2021"
+    message: User-controlled data is interpolated into a shell -c command line
+    fix: Pass arguments directly to exec.Command without a shell interpreter.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "exec.Command(\"sh\", \"-c\", $DATA)" }
+        - { pattern: "exec.Command(\"bash\", \"-c\", $DATA)" }
+        - { pattern: "exec.CommandContext($CTX, \"sh\", \"-c\", $DATA)" }
+        - { pattern: "exec.CommandContext($CTX, \"bash\", \"-c\", $DATA)" }
+        - { pattern: "os.StartProcess($P, []string{\"sh\", \"-c\", $DATA}, ...)" }
+        - { pattern: "os.StartProcess($P, []string{\"bash\", \"-c\", $DATA}, ...)" }
+        - { pattern: "syscall.Exec($P, []string{\"sh\", \"-c\", $DATA}, ...)" }
+        - { pattern: "syscall.Exec($P, []string{\"bash\", \"-c\", $DATA}, ...)" }
+  - id: go.sql-injection
+    severity: critical
+    languages: [go]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: User-controlled data reaches a SQL query
+    fix: Use parameterized queries ($1 placeholders / ? placeholders).
+    # A PREPARED statement's Query/QueryRow/Exec take bind values, not SQL text,
+    # and the receiver type is invisible to a syntactic matcher. Heuristic (by
+    # variable name, documented): a receiver named stmt/Stmt/ps/prepared* is a
+    # prepared statement and never a sink. Fixes govwa SafeQueryGetData and the
+    # previously labeled idor stmt.Exec false positive.
+    # syscall.Exec runs a program, not SQL (go.cmd-injection owns it).
+    constraints:
+      - { metavar: DB, matches: "^(?!(stmt|Stmt|ps|prepared|Prepared|syscall$))" }
+      # gorm query-builder clauses and sqlx Get / Select: the receiver is named like a
+      # database handle (db / gdb / tx / orm / *DB, a struct field holding one — s.db,
+      # h.DB — or a chain started from one); a builder `Where` / `Select`, or a
+      # config / cache `Get(&dest, key)`, on some other object is not SQL.
+      - { metavar: G, matches: '^(?:[a-z]\w*\.)*(?:g?[Dd][Bb]|[Tt]x|orm|gorm\w*|\w*DB|database|sqlx\w*)\b' }
+      # A struct, map or slice condition (db.Where(&User{...}), map[string]any{...})
+      # is bound by gorm, not spliced into SQL text; sqlx Select / Get scan into &dest.
+      # Rule-wide on purpose (review M3): no other sink's SQL text starts with &, map[,
+      # [] or a composite literal, so it is inert there; gorm needs $DATA itself (a sink
+      # without $DATA would taint-check the whole call, bound arguments included).
+      - { metavar: DATA, matches: '^(?!&|map\[|\[\]|[A-Z]\w*\{|\w+\.[A-Z]\w*\{)' }
+      - { metavar: DEST, matches: '^&' }
+      # pgx / pgxpool take the context first: only a context-shaped first argument,
+      # so database/sql's bound second argument (db.Exec(sql, arg)) stays clean.
+      - { metavar: PCTX, matches: '([Cc]tx$|\.Context\(\)$|^context\.\w+\()' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$DB.Query($DATA)" }
+        - { pattern: "$DB.Query($DATA, ...)" }
+        - { pattern: "$DB.Exec($DATA, ...)" }
+        - { pattern: "$DB.QueryRow($DATA, ...)" }
+        - { pattern: "$DB.QueryContext($CTX, $DATA, ...)" }
+        - { pattern: "$DB.QueryRowContext($CTX, $DATA, ...)" }
+        - { pattern: "$DB.ExecContext($CTX, $DATA, ...)" }
+        - { pattern: "$DB.Raw($DATA, ...)" }
+        # gorm query builder (placeholders + bound args keep $DATA constant).
+        - { pattern: "$G.Where($DATA, ...)" }
+        - { pattern: "$G.Or($DATA, ...)" }
+        - { pattern: "$G.Not($DATA, ...)" }
+        - { pattern: "$G.Order($DATA)" }
+        - { pattern: "$G.Group($DATA)" }
+        - { pattern: "$G.Having($DATA, ...)" }
+        - { pattern: "$G.Select($DATA, ...)" }
+        - { pattern: "$G.Joins($DATA, ...)" }
+        # sqlx
+        - { pattern: "$DB.Queryx($DATA, ...)" }
+        - { pattern: "$DB.QueryRowx($DATA, ...)" }
+        - { pattern: "$DB.MustExec($DATA, ...)" }
+        - { pattern: "$DB.NamedExec($DATA, ...)" }
+        - { pattern: "$DB.NamedQuery($DATA, ...)" }
+        - { pattern: "$G.Select($DEST, $DATA, ...)" }
+        - { pattern: "$G.Get($DEST, $DATA, ...)" }
+        # pgx / pgxpool
+        - { pattern: "$DB.Query($PCTX, $DATA, ...)" }
+        - { pattern: "$DB.QueryRow($PCTX, $DATA, ...)" }
+        - { pattern: "$DB.Exec($PCTX, $DATA, ...)" }
+  - id: go.ssrf
+    severity: high
+    languages: [go]
+    cwe: CWE-918
+    owasp: "A10:2021"
+    message: User-controlled URL reaches an outbound HTTP request
+    fix: Validate the URL against an allowlist of hosts.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "http.Get($DATA)" }
+        - { pattern: "http.Post($DATA, ...)" }
+        # net/http request builders and package / client methods (phase 2).
+        - { pattern: "http.Head($DATA)" }
+        - { pattern: "http.PostForm($DATA, ...)" }
+        - { pattern: "http.NewRequest($M, $DATA, ...)" }
+        - { pattern: "http.NewRequestWithContext($CTX, $M, $DATA, ...)" }
+        - { pattern: "$HC.Get($DATA)" }
+        - { pattern: "$HC.Head($DATA)" }
+        - { pattern: "$HC.Post($DATA, ...)" }
+        - { pattern: "$HC.PostForm($DATA, ...)" }
+        # resty: client.R()[.Set...(...)].Get(url) / Execute(method, url).
+        - { pattern: "$RQ.Get($DATA)" }
+        - { pattern: "$RQ.Head($DATA)" }
+        - { pattern: "$RQ.Post($DATA)" }
+        - { pattern: "$RQ.Put($DATA)" }
+        - { pattern: "$RQ.Patch($DATA)" }
+        - { pattern: "$RQ.Delete($DATA)" }
+        - { pattern: "$RQ.Options($DATA)" }
+        - { pattern: "$RQ.Execute($M, $DATA)" }
+    constraints:
+      # An *http.Client by its unambiguous names (a cache / map Get is not a request).
+      # Bare `client` is excluded: memcache / redis / gRPC clients share it
+      # (limit: an *http.Client held in a variable named `client` is a FN).
+      - { metavar: HC, matches: '^(?:[a-z]\w*\.)?(httpClient|HTTPClient|hc|DefaultClient)$' }
+      # A resty request chain started from a client's R().
+      - { metavar: RQ, matches: '^(?:[a-z]\w*\.)?(client|restyClient|rc|httpClient|resty\.New\(\))\.R\(\)' }
+  - id: go.weak-hash-md5
+    severity: medium
+    languages: [go]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: MD5 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: md5.New() }
+      # Depth parity phase 4: the one-shot md5.Sum only when its input names a
+      # password / secret / token / API key — a checksum, ETag or cache key over
+      # content stays clean. "token" excludes NLP names (tokenizerInput, a
+      # `tokens` list).
+      - { pattern: "md5.Sum($HD)" }
+    constraints:
+      - { metavar: HD, matches: '([Pp]ass(word|wd|phrase)|PASS(WORD|WD)|[Pp]wd\b|PWD\b|[Ss]ecret|SECRET|[Tt]oken(?!i[sz]|s([^a-z]|$))|TOKEN(?!I[SZ]|S([^A-Z]|$))|[Aa]pi_?[Kk]ey|API_?KEY|[Cc]redential|CREDENTIAL)' }
+  - id: go.weak-hash-sha1
+    severity: medium
+    languages: [go]
+    cwe: CWE-328
+    owasp: "A02:2021"
+    message: SHA-1 is cryptographically broken; use SHA-256 or stronger
+    pattern-either:
+      - { pattern: sha1.New() }
+      # Depth parity phase 4: the one-shot sha1.Sum over a password / secret /
+      # token / API key only (content checksums and object ids stay clean).
+      - { pattern: "sha1.Sum($HD)" }
+    constraints:
+      - { metavar: HD, matches: '([Pp]ass(word|wd|phrase)|PASS(WORD|WD)|[Pp]wd\b|PWD\b|[Ss]ecret|SECRET|[Tt]oken(?!i[sz]|s([^a-z]|$))|TOKEN(?!I[SZ]|S([^A-Z]|$))|[Aa]pi_?[Kk]ey|API_?KEY|[Cc]redential|CREDENTIAL)' }
+  - id: go.path-traversal
+    severity: high
+    languages: [go]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: User-controlled data selects a filesystem path (path traversal)
+    fix: Reduce the name to its final component (basename) and resolve it under a fixed directory; never pass request data as a path.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "os.Open($DATA)" }
+        - { pattern: "os.ReadFile($DATA)" }
+        - { pattern: "ioutil.ReadFile($DATA)" }
+        - { pattern: "http.ServeFile($W, $R, $DATA)" }
+        - { pattern: "os.Remove($DATA)" }
+        - { pattern: "os.RemoveAll($DATA)" }
+        # gin c.File / c.FileAttachment and echo c.File / c.Attachment / c.Inline
+        # serve the file at the path (phase 3). The request context by its
+        # conventional names only (as in the shared sources): File is a common
+        # method name; the download name (second argument) is not a path.
+        - { pattern: "$GC.File($DATA)" }
+        - { pattern: "$GC.FileAttachment($DATA, $N)" }
+        - { pattern: "$GC.Attachment($DATA, $N)" }
+        - { pattern: "$GC.Inline($DATA, $N)" }
+      sanitizers:
+        - { pattern: "filepath.Base($X)" }
+        - { pattern: "path.Base($X)" }
+    constraints:
+      - { metavar: GC, matches: '^(c|ctx)$' }
+  - id: go.file-write
+    severity: high
+    languages: [go]
+    cwe: CWE-73
+    owasp: "A01:2021"
+    message: User-controlled data selects the path of a file write
+    fix: Choose write destinations server-side; reduce any user-supplied name to its basename under a fixed directory.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "os.Create($DATA)" }
+        - { pattern: "os.WriteFile($DATA, ...)" }
+        - { pattern: "ioutil.WriteFile($DATA, ...)" }
+        - { pattern: "os.OpenFile($DATA, ...)" }
+        - { pattern: "os.Mkdir($DATA, ...)" }
+        - { pattern: "os.MkdirAll($DATA, ...)" }
+        - { pattern: "os.Rename($S, $DATA)" }
+        # gin writes the upload to the destination path (phase 3).
+        - { pattern: "$GC.SaveUploadedFile($F, $DATA)" }
+      sanitizers:
+        - { pattern: "filepath.Base($X)" }
+        - { pattern: "path.Base($X)" }
+    constraints:
+      - { metavar: GC, matches: '^(c|ctx)$' }
+  - id: go.file-upload-path
+    severity: high
+    languages: [go]
+    cwe: CWE-434
+    owasp: "A04:2021"
+    message: An uploaded file's client-supplied name selects where it is written
+    fix: Store uploads under a server-generated name, or at least the basename of the client name, inside a fixed directory.
+    # Own source: multipart.FileHeader's client-supplied name.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$H.Filename" }
+      sinks:
+        - { pattern: "os.Create($DATA)" }
+        - { pattern: "os.WriteFile($DATA, ...)" }
+        - { pattern: "ioutil.WriteFile($DATA, ...)" }
+        - { pattern: "os.OpenFile($DATA, ...)" }
+        - { pattern: "os.Mkdir($DATA, ...)" }
+        - { pattern: "os.MkdirAll($DATA, ...)" }
+        - { pattern: "os.Rename($S, $DATA)" }
+        # gin c.SaveUploadedFile(file, dst) with dst built from file.Filename (phase 3).
+        - { pattern: "$GC.SaveUploadedFile($F, $DATA)" }
+      sanitizers:
+        - { pattern: "filepath.Base($X)" }
+        - { pattern: "path.Base($X)" }
+    constraints:
+      - { metavar: GC, matches: '^(c|ctx)$' }
+  - id: go.xss
+    severity: high
+    languages: [go]
+    cwe: CWE-79
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTML response without encoding (XSS)
+    fix: HTML-encode user data for its output context, or render it through an auto-escaping template.
+    # Writer sinks require a receiver named like an http.ResponseWriter (os.Stderr / a log file is not a response).
+    constraints:
+      - { metavar: W, matches: "^(w|rw|writer|resp|response|res)$" }
+      # gin *gin.Context / echo.Context by their conventional names (phase 2).
+      - { metavar: XC, matches: "^(c|ctx|gc|ginCtx|ec|echoCtx)$" }
+      # c.Data(code, contentType, body) is raw HTML only with an HTML content type.
+      - { metavar: XCT, matches: '^["`]text/html' }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "fmt.Fprintf($W, ...)" }
+        - { pattern: "fmt.Fprint($W, ...)" }
+        - { pattern: "fmt.Fprintln($W, ...)" }
+        - { pattern: "$W.Write($DATA)" }
+        - { pattern: "io.WriteString($W, $DATA)" }
+        - { pattern: "template.HTML($DATA)" }
+        - { pattern: "template.JS($DATA)" }
+        # gin: raw bytes with an HTML content type, and the response writer.
+        - { pattern: "$XC.Data($XCODE, $XCT, $DATA)" }
+        - { pattern: "$XC.Writer.Write($DATA)" }
+        - { pattern: "$XC.Writer.WriteString($DATA)" }
+        # echo: c.HTML(code, html) / c.HTMLBlob(code, bytes) write raw HTML
+        # (gin's three-argument c.HTML(code, name, obj) renders a template).
+        - { pattern: "$XC.HTML($XCODE, $DATA)" }
+        - { pattern: "$XC.HTMLBlob($XCODE, $DATA)" }
+      sanitizers:
+        - { pattern: "html.EscapeString($X)" }
+        - { pattern: "template.HTMLEscapeString($X)" }
+  - id: go.template-injection
+    severity: critical
+    languages: [go]
+    cwe: CWE-1336
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a server-side template (template injection)
+    fix: Never build template TEXT from user input; pass user data only as template variables.
+    taint:
+      sources: []
+      sinks:
+        # Only a TEMPLATE's Parse: url.Parse / uuid.Parse / time.Parse are validation.
+        - { pattern: "template.New($N).Parse($DATA)" }
+        - { pattern: "$T.New($N).Parse($DATA)" }
+        - { pattern: "template.Must(template.New($N).Parse($DATA))" }
+        # pongo2 (Django-syntax templates) compiled from a string.
+        - { pattern: "pongo2.FromString($DATA)" }
+        - { pattern: "pongo2.FromBytes($DATA)" }
+  - id: go.ldap-injection
+    severity: high
+    languages: [go]
+    cwe: CWE-90
+    owasp: "A03:2021"
+    message: User-controlled data is built into an LDAP search filter (LDAP injection)
+    fix: Escape filter values with the library's LDAP filter encoder before building the filter.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "ldap.NewSearchRequest($B, $S, $D, $SZ, $T, $TO, $DATA, ...)" }
+      sanitizers:
+        - { pattern: "ldap.EscapeFilter($X)" }
+  - id: go.header-injection
+    severity: medium
+    languages: [go]
+    cwe: CWE-113
+    owasp: "A03:2021"
+    message: User-controlled data is written into an HTTP response header (response splitting if the runtime does not reject CR/LF)
+    fix: Validate header values against the expected format and strip CR/LF; prefer framework APIs that encode values.
+    constraints:
+      - { metavar: N, matches: "^(?!.*[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin)" }
+      # gin *gin.Context by its conventional names.
+      - { metavar: GC, matches: "^(c|ctx|gc|ginCtx)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$W.Header().Set($N, $DATA)" }
+        - { pattern: "$W.Header().Add($N, $DATA)" }
+        - { pattern: "$GC.Header($N, $DATA)" }
+  - id: go.host-header-injection
+    severity: high
+    languages: [go]
+    cwe: CWE-644
+    owasp: "A05:2021"
+    message: The request's Host header is used to build a link sent out-of-band (host header poisoning, e.g. password-reset links)
+    fix: Build absolute URLs from a configured base URL, never from the Host / X-Forwarded-Host header.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "$R.Host" }
+        - { pattern: "$R.Header.Get(\"X-Forwarded-Host\")" }
+      sinks:
+        - { pattern: "smtp.SendMail($A, $AU, $F, $T, $DATA)" }
+        # gomail: m.SetBody / m.AddAlternative(contentType, body) (phase 2).
+        - { pattern: "$M.SetBody($MCT, $DATA)" }
+        - { pattern: "$M.AddAlternative($MCT, $DATA)" }
+    constraints:
+      - { metavar: MCT, matches: '^["`]text/(html|plain)' }
+  - id: go.open-redirect
+    severity: medium
+    languages: [go]
+    cwe: CWE-601
+    owasp: "A01:2021"
+    message: User-controlled value selects a redirect target (open redirect)
+    fix: Redirect only to relative paths or an allowlist of known hosts.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "http.Redirect($W, $R, $DATA, $C)" }
+        - { pattern: "$C.Redirect($CODE, $DATA)" }
+        # fiber: c.Redirect(location) / c.Redirect(location, status) (phase 2).
+        - { pattern: "$FC.Redirect($DATA)" }
+        - { pattern: "$FC.Redirect($DATA, $FSTATUS)" }
+    constraints:
+      # fiber *fiber.Ctx by its conventional names.
+      - { metavar: FC, matches: "^(c|ctx|fc|fiberCtx)$" }
+      - { metavar: FSTATUS, matches: '^(\d+|(fiber|http)\.Status\w+)$' }
+  - id: go.cors-reflection
+    severity: high
+    languages: [go]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: The request's Origin header is reflected into Access-Control-Allow-Origin (any site may read responses)
+    fix: Compare the Origin against an allowlist and emit only allowlisted values.
+    inherit-sources: false
+    constraints:
+      - { metavar: N, matches: "[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin" }
+      # gin *gin.Context by its conventional names (phase 2).
+      - { metavar: GC, matches: "^(c|ctx|gc|ginCtx)$" }
+    taint:
+      sources:
+        - { pattern: "$R.Header.Get(\"Origin\")" }
+        - { pattern: "$R.GetHeader(\"Origin\")" }
+        # rs/cors and gin-contrib/cors: an AllowOriginFunc that returns true for
+        # every origin makes the middleware echo the request's Origin (phase 2).
+        - { pattern: "func($O string) bool { return true }" }
+      sinks:
+        - { pattern: "$W.Header().Set($N, $DATA)" }
+        - { pattern: "$W.Header().Add($N, $DATA)" }
+        - { pattern: "$GC.Header($N, $DATA)" }
+        - { pattern: "cors.Options{..., AllowOriginFunc: $DATA, ...}" }
+        - { pattern: "cors.Config{..., AllowOriginFunc: $DATA, ...}" }
+  - id: go.unsafe-reflection
+    severity: high
+    languages: [go]
+    cwe: CWE-470
+    owasp: "A03:2021"
+    message: Untrusted data selects a class, method or function to invoke (unsafe reflection)
+    fix: Map user input to an allowlist of handlers; never resolve classes/methods by user-supplied name.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$V.MethodByName($DATA)" }
+        - { pattern: "$V.FieldByName($DATA)" }
+  - id: go.regex-injection
+    severity: medium
+    languages: [go]
+    cwe: CWE-1333
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as a regular expression (ReDoS / regex injection)
+    fix: Escape user input before embedding it in a pattern (Pattern.quote / re.escape / QuoteMeta).
+    # Go's RE2 engine is linear-time (no catastrophic backtracking); this still reports pattern control by the user.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "regexp.Compile($DATA)" }
+        - { pattern: "regexp.MustCompile($DATA)" }
+        - { pattern: "regexp.MatchString($DATA, $S)" }
+        # dlclark/regexp2 is a backtracking engine: pattern control is also ReDoS.
+        - { pattern: "regexp2.Compile($DATA, ...)" }
+        - { pattern: "regexp2.MustCompile($DATA, ...)" }
+      sanitizers:
+        - { pattern: "regexp.QuoteMeta($X)" }
+        - { pattern: "regexp2.Escape($X)" }
+  - id: go.format-string
+    severity: medium
+    languages: [go]
+    cwe: CWE-134
+    owasp: "A03:2021"
+    message: User-controlled data is used as a format string
+    fix: Use a constant format string and pass user data only as arguments.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "fmt.Sprintf($DATA, ...)" }
+        - { pattern: "fmt.Printf($DATA, ...)" }
+        - { pattern: "fmt.Errorf($DATA, ...)" }
+        - { pattern: "log.Printf($DATA, ...)" }
+        # logrus (package-level or an Entry) and zap's SugaredLogger printf-style methods.
+        - { pattern: "$LG.Debugf($DATA, ...)" }
+        - { pattern: "$LG.Infof($DATA, ...)" }
+        - { pattern: "$LG.Warnf($DATA, ...)" }
+        - { pattern: "$LG.Errorf($DATA, ...)" }
+        - { pattern: "$LG.Fatalf($DATA, ...)" }
+        - { pattern: "$LG.Panicf($DATA, ...)" }
+    constraints:
+      # A logger receiver: logrus / a logrus.WithField(...) chain / log / logger / sugar / zap,
+      # also through a field or accessor (s.log, h.logger, echo's c.Logger()).
+      - { metavar: LG, matches: '^(?:[a-z]\w*\.)*(?:logrus\b.*|[Ll]og(?:ger)?\w*(?:\(\))?|\w*[Ll]ogger(?:\(\))?|sugar\w*|\w*Sugar\w*|zap\b.*)$' }
+  - id: go.tainted-allocation
+    severity: medium
+    languages: [go]
+    cwe: CWE-770
+    owasp: "A04:2021"
+    message: User-controlled size drives a memory allocation or repetition (resource exhaustion)
+    fix: Clamp user-supplied sizes to a fixed maximum before allocating.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "make([]$T, $DATA, ...)" }
+        - { pattern: "strings.Repeat($S, $DATA)" }
+        - { pattern: "bytes.Repeat($S, $DATA)" }
+  - id: go.unbounded-read
+    severity: low
+    languages: [go]
+    cwe: CWE-400
+    owasp: "A04:2021"
+    message: The whole request body is read into memory with no size limit (unless the body is wrapped in http.MaxBytesReader)
+    fix: "Wrap the body in http.MaxBytesReader(w, r.Body, limit) before io.ReadAll."
+    pattern-either:
+      - { pattern: "$IO.ReadAll($R.Body)" }
+      # Depth parity phase 5: a streaming JSON decode of the request body. HR is its own
+      # metavar: an HTTP-client response body (resp.Body) is not a request.
+      - { pattern: "json.NewDecoder($HR.Body).Decode(...)" }
+    constraints:
+      - { metavar: IO, matches: "^(io|ioutil)$" }
+      - { metavar: HR, matches: '^(r|req|httpReq|[A-Za-z_]\w*\.Request(\(\))?)$' }
+    # A handler that bounds the body anywhere (r.Body = http.MaxBytesReader(...)) is fine.
+    function-not-contains:
+      - "http.MaxBytesReader(...)"
+      - "io.LimitReader(...)"
+    # A body limit installed for the whole router / server (final review M5): chi's
+    # middleware.RequestSize and http.MaxBytesHandler bound every request body, for both entries.
+    unless-project-contains:
+      - "middleware.RequestSize(...)"
+      - "http.MaxBytesHandler(...)"
+  - id: go.sensitive-log
+    severity: low
+    languages: [go]
+    cwe: CWE-532
+    owasp: "A09:2021"
+    message: "A credential, secret or personal identifier (password, token, SSN, card number) is written to a log (privacy violation)"
+    fix: Never log passwords, tokens or secrets; log only non-sensitive identifiers.
+    inherit-sources: false
+    constraints:
+      - { metavar: L, matches: "([Ll]og|[Zz]ap|[Ss]ugar)" }
+      # A zerolog event: <logger>.<Level>() (or .Err(err)), possibly followed by more
+      # field calls. The logger name alone is not the guard: the empty level call
+      # followed by a field / Msg call is the zerolog event-chain shape.
+      - { metavar: ZE, matches: '^(?:[a-z]\w*\.)?(?:log|zlog|zerolog|logger|[a-z]\w*Logger)\.(?:(?:Trace|Debug|Info|Warn|Error|Fatal|Panic|Log)\(\)|Err\()' }
+    taint:
+      # A secret field taints its object, not the object's other fields (Plan 13).
+      field-reads-clean: true
+      sources:
+        - { pattern: "$R.FormValue(\"password\")" }
+        - { pattern: "$R.FormValue(\"passwd\")" }
+        - { pattern: "$R.FormValue(\"pwd\")" }
+        - { pattern: "$R.FormValue(\"pass\")" }
+        - { pattern: "$R.FormValue(\"secret\")" }
+        - { pattern: "$R.FormValue(\"token\")" }
+        - { pattern: "$R.FormValue(\"apiKey\")" }
+        - { pattern: "$R.FormValue(\"api_key\")" }
+        - { pattern: "$R.FormValue(\"creditCard\")" }
+        - { pattern: "$R.FormValue(\"ssn\")" }
+        - { pattern: "$R.FormValue(\"cvv\")" }
+        # Plan 12: property / getter reads NAMED like a secret or personal identifier (heuristic).
+        - { pattern: '$X.Password' }
+        - { pattern: '$X.SSN' }
+        - { pattern: '$X.CardNumber' }
+        - { pattern: '$X.Token' }
+        - { pattern: '$X.Secret' }
+        - { pattern: '$X.APIKey' }
+      sinks:
+        - { pattern: "log.Printf(...)" }
+        - { pattern: "log.Println(...)" }
+        - { pattern: "log.Print(...)" }
+        - { pattern: "fmt.Println(...)" }
+        - { pattern: "fmt.Printf(...)" }
+        - { pattern: 'log.Printf(...)' }
+        - { pattern: 'log.Fatalf(...)' }
+        - { pattern: '$L.Info(...)' }
+        - { pattern: '$L.Infof(...)' }
+        - { pattern: '$L.Debug(...)' }
+        - { pattern: '$L.Debugf(...)' }
+        - { pattern: '$L.Warn(...)' }
+        - { pattern: '$L.Error(...)' }
+        - { pattern: '$L.Errorf(...)' }
+        - { pattern: '$L.Infow(...)' }
+        # zerolog event chains (phase 3): log.Info().Str("password", secret).Msg(...).
+        # The receiver must be a zerolog event started from a logger level call, so
+        # Str / Interface on any other builder stays clean.
+        - { pattern: '$ZE.Str($ZK, $DATA)' }
+        - { pattern: '$ZE.Interface($ZK, $DATA)' }
+        - { pattern: '$ZE.Any($ZK, $DATA)' }
+        - { pattern: '$ZE.Msg($DATA)' }
+      sanitizers:
+        # Masked / redacted / hashed before logging.
+        - { pattern: 'mask($X)' }
+        - { pattern: 'redact($X)' }
+        - { pattern: 'bcrypt.GenerateFromPassword(...)' }
+        - { pattern: 'sha256.Sum256(...)' }
+  - id: go.stacktrace-exposure
+    severity: low
+    languages: [go]
+    cwe: CWE-209
+    owasp: "A05:2021"
+    message: An exception's stack trace / error detail is sent back to the client
+    fix: Log the detail server-side and return a generic error message.
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: "debug.Stack()" }
+        - { pattern: "string(debug.Stack())" }
+      sinks:
+        - { pattern: "http.Error($W, $DATA, $C)" }
+        - { pattern: "$C.JSON($CODE, $DATA)" }
+        - { pattern: "$C.String($CODE, $DATA, ...)" }
+  - id: go.weak-cipher
+    severity: high
+    languages: [go]
+    cwe: CWE-327
+    owasp: "A02:2021"
+    message: "Broken or weak cipher (DES, 3DES, RC4, Blowfish)"
+    fix: "Use AES-GCM (cipher.NewGCM over aes.NewCipher) or chacha20poly1305."
+    pattern-either:
+      - { pattern: "des.NewCipher(...)" }
+      - { pattern: "des.NewTripleDESCipher(...)" }
+      - { pattern: "rc4.NewCipher(...)" }
+      - { pattern: "blowfish.NewCipher(...)" }
+  - id: go.static-iv
+    severity: medium
+    languages: [go]
+    cwe: CWE-329
+    owasp: "A02:2021"
+    message: "Initialization vector is a constant (literal or zero-filled slice)"
+    fix: "Fill a fresh IV per message from crypto/rand and send it alongside the ciphertext."
+    pattern-either:
+      - { pattern: "cipher.$F($B, $IV)" }
+      # Depth parity phase 4: an AEAD (GCM / chacha20poly1305) Seal / Open whose
+      # nonce argument is a literal or a zero-filled slice. The four-argument
+      # (dst, nonce, data, additionalData) shape plus the literal nonce keeps an
+      # unrelated Seal / Open method clean.
+      - { pattern: "$AEAD.$SO($DST, $NONCE, $TXT, $AD)" }
+    constraints:
+      - { metavar: F, matches: '^New(CBCEncrypter|CBCDecrypter|CTR|OFB|CFBEncrypter|CFBDecrypter)$' }
+      - { metavar: IV, matches: '^(\[\]byte\s*(\(["`]|\{)|make\(\[\]byte)' }
+      - { metavar: SO, matches: '^(Seal|Open)$' }
+      - { metavar: NONCE, matches: '^(\[\]byte\s*(\(["`]|\{)|make\(\[\]byte)' }
+      # An AEAD by its conventional names (aead, gcm, aesgcm, chacha / xchacha, a *GCM / *AEAD field).
+      - { metavar: AEAD, matches: '^(?:[a-z]\w*\.)?([Aa]ead|AEAD|[Gg]cm|GCM|[Aa]es[Gg]cm|[Aa]esGCM|x?[Cc]hacha\w*|[a-z]\w*(Gcm|GCM|Aead|AEAD))$' }
+  - id: go.hardcoded-crypto-key
+    severity: high
+    languages: [go]
+    cwe: CWE-321
+    owasp: "A02:2021"
+    message: "Cryptographic key or signing secret is hard-coded in source"
+    fix: "Load keys and secrets from a secret manager or the environment; never embed them in code."
+    pattern-either:
+      - { pattern: "aes.NewCipher($KEY)" }
+      - { pattern: "hmac.New($H, $KEY)" }
+      - { pattern: "$T.SignedString($KEY)" }
+    constraints:
+      - { metavar: KEY, matches: '^(\[\]byte\s*\(["`]|["`])' }
+  - id: go.insecure-random
+    severity: medium
+    languages: [go]
+    cwe: CWE-338
+    owasp: "A02:2021"
+    message: "A non-cryptographic random generator produces a security-sensitive value (token, secret, key, session, OTP)"
+    fix: "Use crypto/rand for security-sensitive values."
+    pattern-either:
+      - { pattern: "rand.$F(...)" }
+      - { pattern: "rand.Int()" }
+    constraints:
+      - { metavar: F, matches: '^(Intn|Int31n?|Int63n?|Uint32|Uint64|Float32|Float64|Perm|IntN|Int64N|Int32N|UintN|N)$' }
+    in-function: '([Tt]oken|TOKEN|[Ss]ecret|[Pp]ass(word|wd)|[Nn]once|[Ss]alt|([Oo]tp|OTP)([A-Z_0-9]|$)|[Ss]ession_?([Ii]d|ID|[Tt]oken|[Kk]ey)|SESSION_?ID|[Rr]eset_?([Tt]oken|[Cc]ode|[Pp]ass|[Ll]ink|[Kk]ey)|[Cc]aptcha|[Vv]erif(y|ication)_?[Cc]ode|[Cc]srf|CSRF|([Aa]pi|[Ss]ecret|[Pp]rivate|[Ee]ncryption|[Ss]igning|[Aa]ccess)_?([Kk]ey|KEY)|API_?KEY)'
+  - id: go.cert-validation-disabled
+    severity: high
+    languages: [go]
+    cwe: CWE-295
+    owasp: "A02:2021"
+    message: "TLS certificate or hostname validation is disabled: any man-in-the-middle is accepted"
+    fix: "Keep validation on; to trust a private CA, add it to the trust store / CA bundle instead."
+    pattern-either:
+      - { pattern: "tls.Config{..., InsecureSkipVerify: true, ...}" }
+      - { pattern: "$C.InsecureSkipVerify = true" }
+  - id: go.weak-tls-version
+    severity: high
+    languages: [go]
+    cwe: CWE-326
+    owasp: "A02:2021"
+    message: "Obsolete SSL/TLS protocol version (SSLv2/v3, TLS 1.0/1.1) is enabled"
+    fix: "Require TLS 1.2 or newer."
+    pattern: "tls.$V"
+    constraints:
+      - { metavar: V, matches: '^Version(TLS10|TLS11|SSL30)$' }
+  - id: go.cleartext-http
+    severity: low
+    languages: [go]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "Request to a literal cleartext http:// URL (not loopback): traffic can be read or altered in transit"
+    fix: "Use https:// (and keep certificate validation on)."
+    pattern-either:
+      - { pattern: "http.Get($URL)" }
+      - { pattern: "http.Head($URL)" }
+      - { pattern: "http.Post($URL, ...)" }
+      - { pattern: "http.PostForm($URL, ...)" }
+      - { pattern: "http.NewRequest($M, $URL, ...)" }
+      - { pattern: "http.NewRequestWithContext($CTX, $M, $URL, ...)" }
+      # Depth parity phase 4: a resty request chain (client.R()[.Set...(...)])
+      # sending to the literal URL; the chain must start at a client's R().
+      - { pattern: "$RQ.$RM($URL)" }
+    constraints:
+      # Not loopback, and not the link-local cloud metadata endpoint (AWS / Azure,
+      # GCP) or the Android emulator's host alias 10.0.2.2: plain http by design.
+      - { metavar: URL, matches: '^[@bB]?["''`]http://(?!(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|169\.254\.169\.254|metadata\.google\.internal|10\.0\.2\.2)([:/"''`]|$))' }
+      - { metavar: RM, matches: '^(Get|Head|Post|Put|Patch|Delete|Options)$' }
+      - { metavar: RQ, matches: '^(?:[a-z]\w*\.)?(client|restyClient|rc|httpClient|resty\.New\(\))\.R\(\)' }
+  - id: go.grpc-insecure
+    severity: medium
+    languages: [go]
+    cwe: CWE-319
+    owasp: "A02:2021"
+    message: "gRPC channel or server without transport security (plaintext)"
+    fix: "Use TLS channel/server credentials (and mTLS between services)."
+    pattern-either:
+      - { pattern: "grpc.WithInsecure()" }
+      - { pattern: "insecure.NewCredentials()" }
+  - id: go.insecure-cookie
+    severity: medium
+    languages: [go]
+    cwe: CWE-614
+    owasp: "A05:2021"
+    message: "Cookie is created without HttpOnly or Secure (explicitly off, or left at an insecure default)"
+    fix: "Set Secure and HttpOnly (and SameSite) on session and auth cookies."
+    pattern-either:
+      - { pattern: "http.Cookie{..., Secure: false, ...}" }
+      - { pattern: "http.Cookie{..., HttpOnly: false, ...}" }
+      - { pattern: "$C.SetCookie($N, $V, $A, $P, $D, false, $HO)" }
+      - { pattern: "$C.SetCookie($N, $V, $A, $P, $D, $S, false)" }
+      # Plan 12: flag NOT set at all (the framework default is not HttpOnly).
+      - { pattern: 'http.Cookie{..., Value: $V, ...}', pattern-not: 'http.Cookie{..., HttpOnly: $H, ...}' }
+      # Depth parity phase 4: gorilla/sessions store options with a flag switched off.
+      - { pattern: "sessions.Options{..., Secure: false, ...}" }
+      - { pattern: "sessions.Options{..., HttpOnly: false, ...}" }
+    constraints:
+      - { metavar: V, matches: '^(?!""$)' }
+  - id: go.cors-permissive
+    severity: medium
+    languages: [go]
+    cwe: CWE-942
+    owasp: "A05:2021"
+    message: "CORS allows any origin (wildcard or reflected), possibly with credentials"
+    fix: "Allow-list the exact origins that may call the API; never combine a wildcard/reflected origin with credentials."
+    pattern-either:
+      - { pattern: "cors.Config{..., AllowAllOrigins: true, ...}" }
+      - { pattern: "cors.AllowAll()" }
+      - { pattern: "$W.Header().Set($HN, $HV)" }
+      - { pattern: "$W.Header().Add($HN, $HV)" }
+      - { pattern: "$C.Header($HN, $HV)" }
+      # echo: the default CORS middleware allows every origin; so does "*" (phase 2).
+      - { pattern: "middleware.CORS()" }
+      - { pattern: "middleware.CORSConfig{..., AllowOrigins: $AO, ...}" }
+    constraints:
+      - { metavar: AO, matches: '^\[\]string\{\s*(?:[^}]*,\s*)?["`]\*["`]' }
+      - { metavar: HN, matches: '^["`][Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin["`]$' }
+      - { metavar: HV, matches: '^["`]\*["`]$' }
+  - id: go.debug-enabled
+    severity: low
+    languages: [go]
+    cwe: CWE-489
+    owasp: "A05:2021"
+    message: "Debug mode / detailed error pages are enabled"
+    fix: "Disable debug mode and detailed error output in production (drive it from environment config)."
+    pattern-either:
+      - { pattern: "gin.SetMode(gin.DebugMode)" }
+      - { pattern: "$E.Debug = true" }
+      # Depth parity phase 5: importing net/http/pprof (blank or named) runs its init,
+      # which registers /debug/pprof/* on http.DefaultServeMux (gosec G108). A Go import
+      # cannot be a pattern (the wrapper puts patterns in a function body), so the match
+      # is the import path literal itself. Limit: the same literal elsewhere in code
+      # also matches; a program that never serves the default mux is still flagged.
+      # (Final review M4: no context operator can require an import_spec ancestor — the
+      # pattern wrapper cannot parse an import — so this stays a recorded limit.)
+      - { pattern: '"net/http/pprof"' }
+  - id: go.jwt-unverified
+    severity: high
+    languages: [go]
+    cwe: CWE-347
+    owasp: "A07:2021"
+    message: "JWT signature or expiry validation is disabled (unsigned 'none' algorithm, unverified parse, or validation switched off)"
+    fix: "Verify the signature with a pinned algorithm and enforce expiry; never accept 'none'."
+    pattern-either:
+      - { pattern: "jwt.Parse($T, nil, ...)" }
+      - { pattern: "jwt.ParseWithClaims($T, $C, nil, ...)" }
+      - { pattern: "$P.ParseUnverified(...)" }
+      - { pattern: "jwt.UnsafeAllowNoneSignatureType" }
+      # Depth parity phase 4: lestrrat-go/jwx. Verification switched off, the
+      # explicit ParseInsecure, or a parse with no key option: a bare
+      # jwt.Parse(b) (golang-jwt's Parse always takes a key function) or one
+      # whose first option is a jwx `jwt.With...` option, when the function
+      # supplies no key (WithKey / WithKeySet / WithKeyProvider / WithVerifyAuto,
+      # or jwx v1's two-argument WithVerify(alg, key)). Limit: per function only —
+      # a key option built by a helper (keyOpt(ks)) is not seen (FP).
+      - { pattern: "jwt.$JP($JB, ..., jwt.WithVerify(false), ...)" }
+      - { pattern: "jwt.ParseInsecure(...)" }
+      - pattern: "jwt.$JP($JB)"
+        function-not-contains: ["jwt.WithKey(...)", "jwt.WithKeySet(...)", "jwt.WithKeyProvider(...)", "jwt.WithVerifyAuto(...)", "jwt.WithVerify($VA, $VK)"]
+      - pattern: "jwt.$JP($JB, jwt.$JOPT(...), ...)"
+        function-not-contains: ["jwt.WithKey(...)", "jwt.WithKeySet(...)", "jwt.WithKeyProvider(...)", "jwt.WithVerifyAuto(...)", "jwt.WithVerify($VA, $VK)"]
+    constraints:
+      - { metavar: JP, matches: '^Parse(String|Reader|Request)?$' }
+      - { metavar: JOPT, matches: '^With[A-Z]\w*$' }
+  - id: go.insecure-tempfile
+    severity: low
+    languages: [go]
+    cwe: CWE-377
+    owasp: "A01:2021"
+    message: "Temporary file with a predictable name or shared location (race / symlink attack)"
+    fix: "Create temp files atomically in a private directory (mkstemp, Files.createTempFile, os.CreateTemp, mkdtemp)."
+    pattern-either:
+      - { pattern: "ioutil.WriteFile($P, ...)" }
+      - { pattern: "os.WriteFile($P, ...)" }
+      - { pattern: "os.Create($P)" }
+      - { pattern: "os.OpenFile($P, ...)" }
+    constraints:
+      - { metavar: P, matches: '^["`]/tmp/' }
+  - id: go.hardcoded-credential
+    severity: high
+    languages: [go]
+    cwe: CWE-798
+    owasp: "A07:2021"
+    message: "Credential or secret is hard-coded in source"
+    fix: "Load credentials from a secret manager or the environment; rotate the exposed value."
+    pattern-either:
+      - { pattern: "$N := $V" }
+      - { pattern: "var $N = $V" }
+      - { pattern: "var $N string = $V" }
+      - { pattern: "const $N = $V" }
+      - { pattern: "$O.$N = $V" }
+      - { pattern: "$T{..., $N: $V, ...}" }
+    constraints:
+      - { metavar: N, matches: '^["''`]?([A-Za-z0-9_$]*[_a-z0-9])?([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Pp]wd|PWD|[Ss]ecret|SECRET|[Ss]ecret_?[Kk]ey|SECRET_?KEY|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Kk]ey|ACCESS_?KEY|[Pp]rivate_?[Kk]ey|PRIVATE_?KEY)["''`]?$|^["''`]?[A-Za-z0-9_$]*[_a-z0-9]([Tt]oken|TOKEN)["''`]?$' }
+      # Not a placeholder (iac.secret-in-config / rb.hardcoded-credential shape:
+      # a ${...} / $VAR / {{...}} / %VAR% / <...> reference, ENC(...), vault:,
+      # changeme, password* / secret*, your_..., example..., xxx / *** runs,
+      # "not supplied / provided / set", true / false / null / none).
+      - { metavar: V, matches: '^[@bBrRuU]?["''`](?!(\$\{.*\}|\$[A-Za-z_]\w*|\{\{.*\}\}|%\{.*\}|<.*>|%.*%|ENC\(.*\)|vault:.*|[Cc]hange_?[Mm]e|CHANGE_?ME|[Pp]assword\w*|PASSWORD\w*|[Ss]ecret\w*|SECRET\w*|[Yy]our[_-].*|YOUR[_-].*|[Ee]xample.*|EXAMPLE.*|[_*xX#.-]{3,}|[Nn]ot[_-]?([Ss]upplied|[Pp]rovided|[Ss]et)|NOT[_-]?(SUPPLIED|PROVIDED|SET)|true|false|null|none)["''`]$)(?![/#])(?!(?=[A-Za-z]+([_-][A-Za-z]+){0,2}["''`]$)[A-Za-z_-]*([Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Kk][Ee][Yy]))(?!\$\{|\{\{|%\(|%s|<[A-Za-z_]+>)(?!([Pp]ass(word|wd)?|[Ss]ecret|[Tt]oken|[Aa]pi_?[Kk]ey)["''`])(?![a-z]+(\.[a-z-]+)+["''`]$)[^"''`\s]{6,}["''`]$' }
+  - id: go.plaintext-password-compare
+    severity: medium
+    languages: [go]
+    cwe: CWE-256
+    owasp: "A07:2021"
+    message: "Password is compared in plaintext (stored or compared without a password hash)"
+    fix: "Store a slow salted hash (bcrypt/argon2/scrypt/PBKDF2) and compare with the library's verify function."
+    pattern-either:
+      - { pattern: "$U.$P == $X" }
+      - { pattern: "$X == $U.$P" }
+      - { pattern: "$U.$P != $X" }
+      # Depth parity phase 4: crypto/subtle's constant-time compare of the stored
+      # plaintext password (still no password hash). $U / $P / $X keep their
+      # constraints: a *Hash / *Digest field or a hashed input stays clean.
+      - { pattern: "subtle.ConstantTimeCompare([]byte($U.$P), []byte($X))" }
+      - { pattern: "subtle.ConstantTimeCompare([]byte($X), []byte($U.$P))" }
+      - { pattern: "subtle.ConstantTimeCompare($U.$P, $X)" }
+      - { pattern: "subtle.ConstantTimeCompare($X, $U.$P)" }
+    constraints:
+      - { metavar: P, matches: '^["'']?([Pp]ass(word|wd)?|PASSWORD|[Pp]wd)["'']?$' }
+      - { metavar: X, matches: '^(?!["''`]{2}$)(?!(null|NULL|undefined|None|nil|nullptr)$)(?!.*([Hh]ash|[Dd]igest|md5|MD5|sha|SHA|[Bb]crypt|[Cc]rypt|[Ee]ncode|[Cc]onfirm|[Mm]atching|[Rr]epeat|[Rr]etype|cpassword|[Pp]assword2|[Nn]ew[Pp]assword|[Oo]ld[Pp]assword))' }
+      - { metavar: U, matches: '^(?!(req|request|ctx\.request|params|form|\$_(POST|GET|REQUEST|COOKIE)|\$request|\$req)\b)' }
+  - id: go.role-from-request
+    severity: high
+    languages: [go]
+    cwe: CWE-269
+    owasp: "A01:2021"
+    message: "A privilege field (role / admin / permissions) is set from request data"
+    fix: "Derive roles and privileges server-side from the authenticated principal and policy, never from the request."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$O.$F = $DATA" }
+    constraints:
+      - { metavar: F, matches: '^([Ii]s_?[Aa]dmin|IS_ADMIN|[Aa]dmin|[Rr]oles?|[Pp]ermissions?|[Ii]s_?[Ss]taff|[Ii]s_?[Ss]uperuser|[Aa]uthorities|[Uu]ser_?[Rr]ole|[Aa]ccess_?[Ll]evel|[Pp]rivileges?)$' }
+  - id: go.unsafe-memory
+    severity: medium
+    languages: [go]
+    cwe: CWE-787
+    owasp: "A04:2021"
+    message: "Memory is read, written or allocated with an unchecked (request-controlled or pointer-arithmetic) size"
+    fix: "Bounds-check sizes and offsets; prefer safe, zero-initialised APIs."
+    pattern-either:
+      - { pattern: "unsafe.Pointer(uintptr($P) + $N)" }
+      - { pattern: "uintptr(unsafe.Pointer($P)) + $N" }
+      - { pattern: "unsafe.Add($P, $N)" }
+      # Depth parity phase 5: cgo allocation / copy sized by a value the same function
+      # parses from the request. go.unsafe-memory is a pattern rule (its pointer-arithmetic
+      # entries need no taint), so request control is judged syntactically: the size
+      # variable ($CN, pre-bound) is assigned from strconv.Atoi / ParseInt / ParseUint of a
+      # request read ($CSRC). Limit: a size derived any other way (len(body), a helper,
+      # another function) is not seen.
+      - pattern: "C.malloc($CT($CN))"
+        function-contains: &cgoRequestSize
+          - "$CN, $CE := strconv.Atoi($CSRC)"
+          - "$CN, $CE = strconv.Atoi($CSRC)"
+          - "$CN, $CE := strconv.ParseInt($CSRC, ...)"
+          - "$CN, $CE := strconv.ParseUint($CSRC, ...)"
+      - pattern: "C.memcpy($CD, $CS, $CT($CN))"
+        function-contains: *cgoRequestSize
+      - pattern: "C.memset($CD, $CV, $CT($CN))"
+        function-contains: *cgoRequestSize
+      - pattern: "C.GoBytes($CP, $CT($CN))"
+        function-contains: *cgoRequestSize
+      - pattern: "C.GoStringN($CP, $CT($CN))"
+        function-contains: *cgoRequestSize
+    constraints:
+      - { metavar: CT, matches: '^C\.(size_t|int|uint|long|ulong|longlong|ulonglong|int32_t|int64_t|uint32_t|uint64_t)$' }
+      - { metavar: CSRC, matches: '^[A-Za-z_][\w.]*\.(FormValue|PostFormValue|Query|DefaultQuery|Param|QueryParam|FormParams|PathValue|PostForm|DefaultPostForm|GetHeader|URL\.Query\(\)\.Get|Header\.Get|Request\.FormValue|Request\.URL\.Query\(\)\.Get)\(' }
+  - id: go.websocket-origin
+    severity: high
+    languages: [go]
+    cwe: CWE-1385
+    owasp: "A01:2021"
+    message: "WebSocket endpoint accepts connections from any origin (cross-site WebSocket hijacking)"
+    fix: "Check the Origin header against an allow-list."
+    pattern-either:
+      - { pattern: "websocket.Upgrader{..., CheckOrigin: $F, ...}" }
+      - { pattern: "$U.CheckOrigin = $F" }
+      # coder/websocket (nhooyr): origin verification skipped, or a "*" origin pattern (phase 2).
+      - { pattern: "websocket.AcceptOptions{..., InsecureSkipVerify: true, ...}" }
+      - { pattern: "websocket.AcceptOptions{..., OriginPatterns: $OP, ...}" }
+    constraints:
+      - { metavar: OP, matches: '^\[\]string\{\s*(?:[^}]*,\s*)?["`]\*["`]' }
+      - { metavar: F, matches: '^func\s*\([^)]*\)\s*bool\s*\{\s*return\s+true\s*;?\s*\}$' }
+  - id: go.redos
+    severity: info
+    languages: [go]
+    cwe: CWE-1333
+    owasp: "A05:2021"
+    message: "Regular expression with a nested quantifier can backtrack catastrophically (ReDoS)"
+    fix: "Remove the nested quantifier (or use an atomic group / possessive quantifier / RE2), and bound input length."
+    # Go's regexp is RE2 (linear time): a nested quantifier cannot backtrack
+    # catastrophically here. Reported at info as a portability / review note.
+    # dlclark/regexp2 IS a backtracking engine: there the same shape is a real ReDoS.
+    pattern-either:
+      - { pattern: "regexp.MustCompile($RE)" }
+      - { pattern: "regexp.Compile($RE)" }
+      - { pattern: "regexp.MatchString($RE, $S)" }
+      - { pattern: "regexp2.MustCompile($RE, ...)" }
+      - { pattern: "regexp2.Compile($RE, ...)" }
+    constraints:
+      - { metavar: RE, matches: '^[@rRbBuU]*(["''`])(?:\\.|(?!\1).)*\1$' }
+      - { metavar: RE, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      - { metavar: RX, matches: '\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)([+*]|\{\d+,\})' }
+      # A possessive quantifier (*+ ++ ?+ {n}+) never backtracks: the author already guarded it.
+      - { metavar: RE, matches: '^(?!.*[*+?}]\+)' }
+      - { metavar: RX, matches: '^(?!.*[*+?}]\+)' }
+  - id: go.route-missing-authz
+    severity: medium
+    languages: [go]
+    cwe: CWE-862
+    owasp: "A01:2021"
+    message: "State-changing route has no authentication / authorization guard (heuristic: guard names on the route)"
+    fix: "Require an authenticated, authorized principal on the route (middleware, @PreAuthorize, [Authorize], login_required), or install it globally."
+    group:
+      by: project
+      title: "No global authorization guard: state-changing routes have none of their own"
+    route:
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: 'login|logout|log-in|signin|sign-in|signup|sign-up|register|forgot|reset|password|health|public|webhook|callback|oauth|static|assets|favicon|ping|status|metrics|csrf|captcha|verify|confirm|activate|subscribe|contact|feedback|search|^/?$'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    unless-project-contains:
+      - '$R.Use($G, ...)'
+    constraints:
+      - { metavar: G, matches: '([Aa]uth|[Jj][Ww][Tt]|[Ll]ogin[Rr]equired|[Ss]ession[Cc]heck)' }
+  - id: go.route-unauthenticated
+    severity: low
+    languages: [go]
+    cwe: CWE-306
+    owasp: "A07:2021"
+    message: "Sensitive-looking route (admin/account/profile...) is reachable without an authentication guard (heuristic)"
+    fix: "Guard the route with the framework's authentication middleware / annotation."
+    group:
+      by: project
+      title: "No global authentication: sensitive routes are reachable anonymously"
+    route:
+      methods: [GET]
+      path-matches: 'admin|account|settings|profile|internal|dashboard|manage|(^|/)users?(/|$)'
+      requires-guard: 'authori[sz]|isauth|ensureauth|requireauth|requireslogin|authenticate(d)?$|passport|login_?required|logged_?in|permission|secured|roles_?allowed|has_?role|admin_?required|staff_member|superuser|verify_?token|token_?required|jwt_?required|express_?jwt|current_user|get_current|protect|oauth|bearer|api_?key|anonymous|(^|[._])auth|auth_?check|check_?auth|middleware|user_passes_test|restrict'
+    unless-project-contains:
+      - '$R.Use($G, ...)'
+    constraints:
+      - { metavar: G, matches: '([Aa]uth|[Jj][Ww][Tt]|[Ll]ogin[Rr]equired|[Ss]ession[Cc]heck)' }
+  - id: go.csrf-missing
+    severity: medium
+    languages: [go]
+    cwe: CWE-352
+    owasp: "A01:2021"
+    message: "State-changing route in a framework without built-in CSRF protection has no CSRF guard and the project installs none (heuristic)"
+    fix: "Install CSRF protection (csurf/lusca, Flask-WTF CSRFProtect, gorilla/csrf) or use same-site cookies plus a token check."
+    group:
+      by: project
+      title: "No global CSRF protection: state-changing routes validate no token"
+    route:
+      frameworks: [gin, net/http, chi]
+      methods: [POST, PUT, PATCH, DELETE]
+      path-not-matches: '(^|/)(api|rest|graphql|webhooks?)(/|$)|login'
+      requires-guard: 'csrf|xsrf|csurf|lusca|protect'
+    unless-project-contains:
+      - 'csrf.Protect(...)'
+      - 'nosurf.New(...)'
+      - 'csrf.Middleware(...)'
+  - id: go.rate-limit-missing
+    severity: low
+    languages: [go]
+    cwe: CWE-307
+    owasp: "A07:2021"
+    message: "Authentication route (login / reset / OTP) has no rate limit (heuristic: guard names and global limiters)"
+    fix: "Rate-limit and lock out repeated attempts on authentication routes."
+    group:
+      by: project
+      title: "No global rate limiter: authentication routes are unthrottled"
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|reset|forgot|otp|2fa|mfa|two-factor|verify-?account|recover'
+      requires-guard: 'rate|limit|throttle|slow_?down|brute'
+    unless-project-contains:
+      - 'tollbooth.LimitHandler(...)'
+      - 'tollbooth.NewLimiter(...)'
+      - '$R.Use($L, ...)'
+    constraints:
+      - { metavar: L, matches: '([Rr]ate|[Ll]imit|[Tt]hrottle)' }
+  - id: go.toctou-file
+    severity: low
+    languages: [go]
+    cwe: CWE-367
+    owasp: "A04:2021"
+    message: "File is checked, then used by path in the same function (check-then-use race, TOCTOU)"
+    fix: "Open once and act on the handle (exclusive create flags: O_EXCL / 'x' / CreateNew), instead of checking the path first."
+    pattern-either:
+      - { pattern: 'os.OpenFile($P, ...)' }
+      - { pattern: 'os.Create($P)' }
+      - { pattern: 'os.WriteFile($P, ...)' }
+      - { pattern: 'ioutil.WriteFile($P, ...)' }
+      - { pattern: 'os.Remove($P)' }
+      - { pattern: 'os.Chmod($P, ...)' }
+    function-contains:
+      - 'os.Stat($P)'
+      - 'os.Lstat($P)'
+  - id: go.unkeyed-header-reflection
+    severity: low
+    languages: [go]
+    cwe: CWE-444
+    owasp: "A05:2021"
+    message: "An unkeyed forwarding header (X-Forwarded-Host, X-Original-URL...) is reflected into the response (cache poisoning / link poisoning)"
+    fix: "Build absolute URLs from configuration, not request headers; strip or allow-list forwarding headers at the proxy."
+    inherit-sources: false
+    taint:
+      sources:
+        - { pattern: '$R.Header.Get("X-Forwarded-Host")' }
+        - { pattern: '$C.GetHeader("X-Forwarded-Host")' }
+        - { pattern: '$R.Header.Get("x-forwarded-host")' }
+        - { pattern: '$C.GetHeader("x-forwarded-host")' }
+        - { pattern: '$R.Header.Get("X-Forwarded-Proto")' }
+        - { pattern: '$C.GetHeader("X-Forwarded-Proto")' }
+        - { pattern: '$R.Header.Get("x-forwarded-proto")' }
+        - { pattern: '$C.GetHeader("x-forwarded-proto")' }
+        - { pattern: '$R.Header.Get("X-Forwarded-Prefix")' }
+        - { pattern: '$C.GetHeader("X-Forwarded-Prefix")' }
+        - { pattern: '$R.Header.Get("x-forwarded-prefix")' }
+        - { pattern: '$C.GetHeader("x-forwarded-prefix")' }
+        - { pattern: '$R.Header.Get("X-Original-URL")' }
+        - { pattern: '$C.GetHeader("X-Original-URL")' }
+        - { pattern: '$R.Header.Get("x-original-url")' }
+        - { pattern: '$C.GetHeader("x-original-url")' }
+        - { pattern: '$R.Header.Get("X-Rewrite-URL")' }
+        - { pattern: '$C.GetHeader("X-Rewrite-URL")' }
+        - { pattern: '$R.Header.Get("x-rewrite-url")' }
+        - { pattern: '$C.GetHeader("x-rewrite-url")' }
+        - { pattern: '$R.Header.Get("X-Host")' }
+        - { pattern: '$C.GetHeader("X-Host")' }
+        - { pattern: '$R.Header.Get("x-host")' }
+        - { pattern: '$C.GetHeader("x-host")' }
+        - { pattern: '$R.Header.Get("X-Forwarded-Server")' }
+        - { pattern: '$C.GetHeader("X-Forwarded-Server")' }
+        - { pattern: '$R.Header.Get("x-forwarded-server")' }
+        - { pattern: '$C.GetHeader("x-forwarded-server")' }
+      sinks:
+        - { pattern: 'http.Redirect($W, $R, $DATA, $CODE)' }
+        - { pattern: '$W.Write($DATA)' }
+        - { pattern: 'fmt.Fprintf($W, $DATA, ...)' }
+        - { pattern: 'fmt.Fprint($W, $DATA)' }
+        - { pattern: '$W.Header().Set($N, $DATA)' }
+        - { pattern: '$C.Redirect($CODE, $DATA)' }
+        - { pattern: '$C.String($CODE, $DATA, ...)' }
+  - id: go.zip-slip
+    severity: high
+    languages: [go]
+    cwe: CWE-22
+    owasp: "A01:2021"
+    message: "An archive entry name builds a filesystem path with no containment check in the function (zip slip: '../' entries escape the extraction directory)"
+    fix: "Resolve the target path, canonicalise it and verify it stays under the extraction directory before writing; reject entries that escape it."
+    # Sources ignore constraints, so the conventional entry receivers are spelled out.
+    inherit-sources: false
+    # f.Name / file.Name are common names: require an archive in the function.
+    function-contains:
+      - 'zip.OpenReader(...)'
+      - 'zip.NewReader(...)'
+      - 'tar.NewReader(...)'
+      - '$F.Open()'
+    function-not-contains:
+      - 'strings.HasPrefix(...)'
+      - 'filepath.Rel(...)'
+      - 'filepath.IsLocal(...)'
+      - 'strings.Contains($X, "..")'
+    taint:
+      sources:
+        - { pattern: 'f.Name' }
+        - { pattern: 'file.Name' }
+        - { pattern: 'zf.Name' }
+        - { pattern: 'entry.Name' }
+        - { pattern: 'header.Name' }
+        - { pattern: 'hdr.Name' }
+      sinks:
+        - { pattern: 'filepath.Join($D, $DATA, ...)' }
+        - { pattern: 'path.Join($D, $DATA, ...)' }
+        - { pattern: 'os.Create($DATA)' }
+        - { pattern: 'os.OpenFile($DATA, ...)' }
+        - { pattern: 'os.MkdirAll($DATA, ...)' }
+  - id: go.sql-injection-stored
+    severity: medium
+    languages: [go]
+    cwe: CWE-89
+    owasp: "A03:2021"
+    message: "A value read back from the database is concatenated into SQL (second-order SQL injection; heuristic: every stored value is treated as untrusted)"
+    fix: "Bind stored values as query parameters too; validate identifiers (table / column names) against a strict allow-list before building SQL."
+    inherit-sources: false
+    function-not-contains:
+      - 'regexp.MustCompile(...).MatchString(...)'
+      - '$RE.MatchString(...)'
+    # A PREPARED statement's Query/QueryRow/Exec take bind values, not SQL text,
+    # and the receiver type is invisible to a syntactic matcher. Heuristic (by
+    # variable name, documented): a receiver named stmt/Stmt/ps/prepared* is a
+    # prepared statement and never a sink. Fixes govwa SafeQueryGetData and the
+    # previously labeled idor stmt.Exec false positive.
+    constraints:
+      - { metavar: DB, matches: "^(?!(stmt|Stmt|ps|prepared|Prepared|syscall$))" }
+      - { metavar: DEST, matches: '^&' }
+      # pgx / pgxpool take the context first (see go.sql-injection).
+      - { metavar: PCTX, matches: '([Cc]tx$|\.Context\(\)$|^context\.\w+\()' }
+    taint:
+      sources:
+        - { pattern: '$R.Scan(...)', taints: address-args }
+        - { pattern: '$DB.First(...)', taints: address-args }
+        - { pattern: '$DB.Find(...)', taints: address-args }
+        # sqlx Get / Select scan a stored row into &dest. Get / Select are generic
+        # names (a config's Get(&dest, key)) and source clauses take no constraints,
+        # so only receivers spelled like a database handle (db, tx, a struct field .db / .DB).
+        - { pattern: 'db.Get(...)', taints: address-args }
+        - { pattern: 'db.Select(...)', taints: address-args }
+        - { pattern: 'tx.Get(...)', taints: address-args }
+        - { pattern: 'tx.Select(...)', taints: address-args }
+        - { pattern: '$S.db.Get(...)', taints: address-args }
+        - { pattern: '$S.db.Select(...)', taints: address-args }
+        - { pattern: '$S.DB.Get(...)', taints: address-args }
+        - { pattern: '$S.DB.Select(...)', taints: address-args }
+      sinks:
+        - { pattern: "$DB.Query($DATA)" }
+        - { pattern: "$DB.Query($DATA, ...)" }
+        - { pattern: "$DB.Exec($DATA, ...)" }
+        - { pattern: "$DB.QueryRow($DATA, ...)" }
+        - { pattern: "$DB.QueryContext($CTX, $DATA, ...)" }
+        - { pattern: "$DB.QueryRowContext($CTX, $DATA, ...)" }
+        - { pattern: "$DB.ExecContext($CTX, $DATA, ...)" }
+        - { pattern: "$DB.Raw($DATA, ...)" }
+        # sqlx
+        - { pattern: "$DB.Queryx($DATA, ...)" }
+        - { pattern: "$DB.QueryRowx($DATA, ...)" }
+        - { pattern: "$DB.MustExec($DATA, ...)" }
+        - { pattern: "$DB.NamedExec($DATA, ...)" }
+        - { pattern: "$DB.Select($DEST, $DATA, ...)" }
+        - { pattern: "$DB.Get($DEST, $DATA, ...)" }
+        # pgx / pgxpool
+        - { pattern: "$DB.Query($PCTX, $DATA, ...)" }
+        - { pattern: "$DB.QueryRow($PCTX, $DATA, ...)" }
+        - { pattern: "$DB.Exec($PCTX, $DATA, ...)" }
+  - id: go.connection-string-injection
+    severity: high
+    languages: [go]
+    cwe: CWE-99
+    owasp: "A03:2021"
+    message: "User-controlled data selects the database connection string or host (connection-string injection)"
+    fix: "Take connection strings from configuration or the environment; never build them from request data (allow-list any user-selectable target)."
+    taint:
+      sources: []
+      sinks:
+        - { pattern: 'sql.Open($D, $DATA)' }
+        - { pattern: 'gorm.Open($DRV($DATA), ...)' }
+        - { pattern: 'pgx.Connect($CTX, $DATA)' }
+        - { pattern: 'sqlx.Open($D, $DATA)' }
+        - { pattern: 'sqlx.Connect($D, $DATA)' }
+        - { pattern: 'sqlx.MustConnect($D, $DATA)' }
+        - { pattern: 'sqlx.MustOpen($D, $DATA)' }
+        # mongo-go-driver: the URI handed to mongo.Connect / NewClient.
+        - { pattern: '$O.ApplyURI($DATA)' }
+  - id: go.idor-candidate
+    severity: medium
+    languages: [go]
+    cwe: CWE-639
+    owasp: "A01:2021"
+    message: "Route loads a record by a client-supplied id with no ownership / tenant check in the handler (IDOR candidate, heuristic)"
+    fix: "Scope the lookup to the current principal (owner / tenant filter) or authorize access to the loaded object."
+    group:
+      by: file
+      title: "Records loaded by client-supplied id without an ownership check"
+    route:
+      handler-contains:
+        - '$DB.First(&$M, $ID)'
+        - '$DB.Take(&$M, $ID)'
+        - '$DB.Find(&$M, $ID)'
+        - '$DB.Where($Q, $ID).First(...)'
+        - '$DB.Delete(&$M, $ID)'
+        - '$DB.Where($Q, $ID).Delete(...)'
+        - '$X.Get(&$M, $Q, $ID)'
+        # Depth parity phase 5: database/sql single-row lookup by id, scanned into a model.
+        # SQ (its own metavar) is a WHERE-by-id query with no owner / user / tenant filter.
+        - '$X.QueryRow($SQ, $ID, ...).Scan(...)'
+        - '$X.QueryRowContext($CTX, $SQ, $ID, ...).Scan(...)'
+      handler-not-contains:
+        - '$X.UserID'
+        - '$X.OwnerID'
+        - '$X.UserId'
+        - '$X.OwnerId'
+        - 'claims[$K]'
+        - '$C.MustGet($K)'
+    constraints:
+      - { metavar: ID, is-not-literal: true }
+      - { metavar: SQ, matches: '^(?![\s\S]*([Oo]wner|OWNER|[Uu]ser_?[Ii][Dd]|USER_?ID|[Tt]enant|TENANT|[Aa]ccount_?[Ii][Dd]|ACCOUNT_?ID))[\s\S]*([Ww][Hh][Ee][Rr][Ee]|[Aa][Nn][Dd])\s+(\w+\.)?"?[Ii][Dd]"?\s*=' }
+  - id: go.mass-assignment
+    severity: medium
+    languages: [go]
+    cwe: CWE-915
+    owasp: "A08:2021"
+    message: "Whole request body is bound to a model that is then persisted (mass assignment)"
+    fix: "Bind into a request struct holding only the client-settable fields and copy them onto the model (or Select / Omit the written columns)."
+    pattern-either:
+      - { pattern: '$DB.Save(&$M)' }
+      - { pattern: '$DB.Create(&$M)' }
+      - { pattern: '$DB.Updates(&$M)' }
+      - { pattern: '$DB.Updates($M)' }
+    # The persisted value is the one the request body was decoded into.
+    function-contains:
+      - '$C.ShouldBindJSON(&$M)'
+      - '$C.BindJSON(&$M)'
+      - '$C.ShouldBind(&$M)'
+      - '$C.Bind(&$M)'
+      - 'json.NewDecoder($B).Decode(&$M)'
+      - 'json.Unmarshal($B, &$M)'
+  - id: go.entity-exposure
+    severity: low
+    languages: [go]
+    cwe: CWE-213
+    owasp: "A01:2021"
+    message: "Handler returns a persistence object directly instead of a response DTO (excessive data exposure, heuristic)"
+    fix: "Map the entity to a response DTO that carries only the fields the client needs."
+    pattern-either:
+      - pattern: '$C.JSON($S, $M)'
+      # net/http: the model encoded straight onto the ResponseWriter (phase 3).
+      # Fix pass: only onto a ResponseWriter-named writer (W), so os.Stdout or a backup
+      # file is not a response. By name: a go function declaration cannot be a pattern
+      # (the wrapper puts patterns in a function body), so the parameter's type is not checked.
+      - pattern: 'json.NewEncoder($W).Encode($M)'
+    # The value rendered is the model the ORM filled (pre-bound $M).
+    function-contains:
+      - '$DB.First(&$M, ...)'
+      - '$DB.Find(&$M, ...)'
+      - '$DB.Take(&$M, ...)'
+    constraints:
+      - { metavar: W, matches: '^(w|rw|wr|res|resp|response|writer|\w*[Rr]esp(onse)?[Ww]riter)$' }
+  - id: go.sensitive-field-serialized
+    severity: medium
+    languages: [go]
+    cwe: CWE-200
+    owasp: "A01:2021"
+    message: "A model field holding a secret (password, token, API key, SSN, PIN) is serialized to clients: it carries no serializer-exclusion marker (heuristic)"
+    fix: "Exclude the field from serialization (@JsonIgnore, [JsonIgnore], json:\"-\", $hidden, select: false) or keep it off response models."
+    pattern-either:
+      - pattern: '$F $T `$TAG`'
+        # An input struct (decoded from the client, never serialized to it) is not an exposure (final review I8).
+        pattern-inside:
+          - 'type $S struct { ... }'
+      # An exported secret field with NO tag is serialized under its Go name (phase 3).
+      # Only in a JSON model — a struct whose other fields carry json tags — so an
+      # untagged configuration struct (Host / Password) stays clean. An untagged
+      # field is not a legal pattern fragment on its own (the go declaration
+      # wrapper needs the tag), so the match is the struct declaration: the
+      # finding is reported on its `type` line. `$UF $UT` never matches a tagged field.
+      # Fix pass: its own struct name (US) so a *Config / *Settings / *Options / *Env struct
+      # is not taken for a response model, without changing the tagged form.
+      - pattern: 'type $US struct { ...; $JF $JT `$JTAG`; ...; $UF $UT; ... }'
+      - pattern: 'type $US struct { ...; $UF $UT; ...; $JF $JT `$JTAG`; ... }'
+    constraints:
+      - { metavar: S, matches: '^(?!.*(Request|Req|Input|Login|Register|Signup|SignUp|Credentials|Form|Payload|Params)$)' }
+      - { metavar: F, matches: '^(?:[Pp]assword(?:_?[Hh]ash|_?[Ss]alt)?|(?:hashed_|Hashed)[Pp]assword|[Ss]ecret|[Aa]pi_?[Kk]ey|[Ss]sn|SSN|[Pp]in|PIN)$' }
+      # Serialized under a json name (a json:"-" tag is the exclusion marker).
+      - { metavar: TAG, matches: 'json:"(?!-")' }
+      # Untagged: exported names only (encoding/json skips unexported fields). Not a bare
+      # `Pin` (fix pass: a GPIO / hardware pin number); PIN stays.
+      - { metavar: UF, matches: '^(?:Password(?:Hash|Salt)?|HashedPassword|Secret|APIKey|ApiKey|SSN|Ssn|PIN)$' }
+      - { metavar: US, matches: '^(?!.*(Request|Req|Input|Login|Register|Signup|SignUp|Credentials|Form|Payload|Params|Config|Configuration|Settings|Options|Conf|Env)$)' }
+      - { metavar: JTAG, matches: 'json:"' }
+  - id: go.code-injection
+    severity: critical
+    languages: [go]
+    cwe: CWE-94
+    owasp: "A03:2021"
+    message: Untrusted data is executed as code by an embedded interpreter (goja / otto / yaegi / gopher-lua)
+    fix: Never evaluate user input as code; embedded interpreters are not a security boundary.
+    constraints:
+      # The whole receiver name: vm / jsVM / otto / goja / interp, not vmManager or searchEngine.
+      - { metavar: VM, matches: "^([a-z]*[Vv][Mm]|[Oo]tto|[Gg]oja|[Jj][Ss]|[Ii]nterp(reter)?)$" }
+      # gopher-lua *lua.LState, by its conventional names (L / ls / state / lua*).
+      - { metavar: LS, matches: "^(L|[Ll][Ss]|[Ll]?[Ss]tate|[Ll]ua\\w*)$" }
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "$VM.RunString($DATA)" }
+        - { pattern: "$VM.Run($DATA)" }
+        - { pattern: "$VM.Eval($DATA)" }
+        - { pattern: "$LS.DoString($DATA)" }
+        - { pattern: "$LS.DoFile($DATA)" }
+        - { pattern: "$LS.LoadString($DATA)" }
+        - { pattern: "$LS.LoadFile($DATA)" }
+  - id: go.xpath-injection
+    severity: high
+    languages: [go]
+    cwe: CWE-643
+    owasp: "A03:2021"
+    message: User-controlled data is built into an XPath expression (XPath injection)
+    fix: Keep XPath expressions constant; validate user input against an allowlist before selecting nodes by it.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "xmlquery.Find($DOC, $DATA)" }
+        - { pattern: "xmlquery.FindOne($DOC, $DATA)" }
+        - { pattern: "xmlquery.QueryAll($DOC, $DATA)" }
+        - { pattern: "htmlquery.Find($DOC, $DATA)" }
+        - { pattern: "htmlquery.FindOne($DOC, $DATA)" }
+        - { pattern: "xpath.Compile($DATA)" }
+        - { pattern: "xpath.MustCompile($DATA)" }
+  - id: go.nosql-injection
+    severity: high
+    languages: [go]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data becomes a MongoDB query document or $where script (NoSQL injection)
+    fix: 'Build filters from typed values (bson.M{"field": value}); never parse request text as Extended JSON or pass it to $where.'
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "bson.UnmarshalExtJSON($DATA, ...)" }
+        - { pattern: "bson.M{..., \"$where\": $DATA, ...}" }
+        - { pattern: "bson.D{..., {\"$where\", $DATA}, ...}" }
+        # go-redis: a request-built Lua script or command name (key / ARGV values
+        # travel as separate RESP arguments and are not injection).
+        - { pattern: "$RDB.Eval($CTX, $DATA, ...)" }
+        - { pattern: "$RDB.Do($CTX, $DATA, ...)" }
+        - { pattern: "redis.NewScript($DATA)" }
+    constraints:
+      # Eval / Do are generic names (an API client's Do(ctx, req), a worker pool's Eval):
+      # only a receiver named like a go-redis client.
+      - { metavar: RDB, matches: '([Rr]edis|[Rr]db|^rc$)' }
+      - { metavar: CTX, matches: '([Cc]tx$|\.Context\(\)$|^context\.\w+\()' }
+  - id: go.graphql-injection
+    severity: high
+    languages: [go]
+    cwe: CWE-943
+    owasp: "A03:2021"
+    message: User-controlled data is concatenated into a GraphQL document (GraphQL injection)
+    fix: Keep the GraphQL document constant and pass user data as variables.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "graphql.NewRequest($DATA)" }
+        - { pattern: "$C.ExecRaw($CTX, $DATA, ...)" }
+        # graphql-go: the request string executed by graphql.Do.
+        - { pattern: "graphql.Params{..., RequestString: $DATA, ...}" }
+  - id: go.el-injection
+    severity: critical
+    languages: [go]
+    cwe: CWE-917
+    owasp: "A03:2021"
+    message: User-controlled data is compiled as an expression-language expression (govaluate / expr)
+    fix: Keep expressions constant; pass user data only as parameters / environment values.
+    taint:
+      sources: []
+      sinks:
+        - { pattern: "govaluate.NewEvaluableExpression($DATA)" }
+        - { pattern: "govaluate.NewEvaluableExpressionWithFunctions($DATA, $F)" }
+        - { pattern: "expr.Compile($DATA, ...)" }
+        - { pattern: "expr.Eval($DATA, ...)" }
+        # cel-go: *cel.Env by its conventional names (env / celEnv / *Env).
+        - { pattern: "$ENV.Compile($DATA)" }
+        - { pattern: "$ENV.Parse($DATA)" }
+    constraints:
+      - { metavar: ENV, matches: '^(env|[a-z]\w*Env|cel\w*)$' }
+  - id: go.user-enumeration
+    severity: low
+    languages: [go]
+    cwe: CWE-204
+    owasp: "A07:2021"
+    message: "Login / reset handler returns a message that reveals whether the account exists (user enumeration, heuristic)"
+    fix: "Return one generic message (\"invalid credentials\") for unknown users and wrong passwords alike."
+    route:
+      path-matches: 'login|log-in|sign-?in(?!g)|forgot|reset|recover'
+      handler-contains:
+        - '"$MSG"'
+    constraints:
+      - { metavar: MSG, matches: '([Uu]ser|[Aa]ccount|[Ee]-?mail|[Uu]sername|[Ll]ogin)[^"''`]{0,24}([Nn]ot [Ff]ound|[Dd]oes(n''t| not) [Ee]xist|[Nn]ot [Rr]egistered|[Nn]ot [Ee]xist)|[Nn]o [Ss]uch ([Uu]ser|[Aa]ccount)|[Uu]nknown ([Uu]ser|[Ee]-?mail|[Aa]ccount|[Uu]sername)|[Ii]nvalid [Uu]sername(?! or)|[Nn]o [Aa]ccount' }
+  - id: go.session-fixation
+    severity: medium
+    languages: [go]
+    cwe: CWE-384
+    owasp: "A07:2021"
+    message: "Login handler writes the session without renewing its token (session fixation)"
+    fix: "Renew the session token at login (scs RenewToken; gorilla/sessions: expire the old session and issue a new one)."
+    route:
+      methods: [POST, PUT]
+      path-matches: 'login|log-in|sign-?in(?!g)|authenticate'
+      handler-contains:
+        - '$S.Values[$K] = $V'
+        - '$M.Put($CTX, $K, $V)'
+      handler-not-contains:
+        - '$M.RenewToken(...)'
+        - '$S.Options.MaxAge = -1'

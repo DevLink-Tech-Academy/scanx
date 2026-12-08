@@ -1,0 +1,11 @@
+@model Shop.Models.Search
+@* Inline scripts are analysed with the JavaScript rules (views depth). *@
+<h1>@Model.Title</h1>
+<script>
+  var hash = location.hash.substring(1);
+  document.write(hash); @* expect-finding: js.xss-dom covers: Razor inline script *@
+  eval(window.name); @* expect-finding: js.eval-injection *@
+  var title = document.getElementById("t").textContent;
+  document.getElementById("out").textContent = title;
+</script>
+<script type="text/x-kendo-tmpl"><p>#= document.write(location.hash) #</p></script>

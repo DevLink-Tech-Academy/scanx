@@ -1,0 +1,1 @@
+{ "extends": "../../tsconfig.base.json", "compilerOptions": { "rootDir": "src", "outDir": "dist" }, "include": ["src"], "references": [{ "path": "../core" }, { "path": "../parser" }, { "path": "../rules-engine" }, { "path": "../secrets" }, { "path": "../sca" }, { "path": "../sast" }, { "path": "../ai" }, { "path": "../reporters" }, { "path": "../history" }] }
