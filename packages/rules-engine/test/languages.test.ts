@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { annotatedParams, bindingLeafNames, getLanguageSupport, paramBindings, selectChild, selectPath, unitNames, walk, type TsNode } from "@scanx/rules-engine";
-import { ParserPool } from "@scanx/parser";
+import { annotatedParams, bindingLeafNames, getLanguageSupport, paramBindings, selectChild, selectPath, unitNames, walk, type TsNode } from "@scanx-sec/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
 
 describe("executor extensions", () => {
   it("typescript executor carries the new spec fields", () => {
@@ -424,7 +424,7 @@ describe("php executor", () => {
     // End-to-end regression pin for the destructurePatternTypes fix: without
     // it this reports zero findings (verified during development — see
     // task-7-report.md).
-    const { parseRuleFile } = await import("@scanx/rules-engine");
+    const { parseRuleFile } = await import("@scanx-sec/rules-engine");
     const { RuleEngine } = await import("../src/runner.js");
     const yaml = [
       "rules:",
@@ -632,7 +632,7 @@ describe("csharp executor", () => {
   });
 
   it("interpolated-string taint actually propagates end to end (source -> interpolation -> assignment hop -> sink)", async () => {
-    const { parseRuleFile } = await import("@scanx/rules-engine");
+    const { parseRuleFile } = await import("@scanx-sec/rules-engine");
     const { RuleEngine } = await import("../src/runner.js");
     const yaml = [
       "rules:",
@@ -669,7 +669,7 @@ describe("csharp executor", () => {
 
   /** Runs a one-rule csharp taint pack over `src`, returning the findings. */
   async function csTaint(yamlLines: string[], src: string) {
-    const { parseRuleFile } = await import("@scanx/rules-engine");
+    const { parseRuleFile } = await import("@scanx-sec/rules-engine");
     const { RuleEngine } = await import("../src/runner.js");
     const { pack, errors } = parseRuleFile(yamlLines.join("\n"), "t.yaml");
     expect(errors.filter((e) => e.level !== "warning")).toEqual([]);
@@ -967,7 +967,7 @@ describe("kotlin executor", () => {
   });
 
   it("kotlin pattern text needs no wrapper: it matches real in-class code (discriminating probe)", async () => {
-    const { compilePattern, findMatches } = await import("@scanx/rules-engine");
+    const { compilePattern, findMatches } = await import("@scanx-sec/rules-engine");
     const pool = new ParserPool();
     const src = [
       "class A {",
@@ -1015,7 +1015,7 @@ describe("kotlin executor", () => {
 
   /** Runs a one-rule kotlin taint pack over `src`, returning the findings. */
   async function ktTaint(sink: string, src: string) {
-    const { parseRuleFile } = await import("@scanx/rules-engine");
+    const { parseRuleFile } = await import("@scanx-sec/rules-engine");
     const { RuleEngine } = await import("../src/runner.js");
     const { pack, errors } = parseRuleFile([
       "rules:",
@@ -1312,7 +1312,7 @@ describe("kotlin executor", () => {
 
   /** Analyzes each kotlin file with the shared hop rule, then links the facts. */
   async function ktLinked(sink: string, files: { file: string; src: string }[]) {
-    const { parseRuleFile, linkAcrossFiles } = await import("@scanx/rules-engine");
+    const { parseRuleFile, linkAcrossFiles } = await import("@scanx-sec/rules-engine");
     const { RuleEngine } = await import("../src/runner.js");
     const { pack, errors } = parseRuleFile([
       "rules:",

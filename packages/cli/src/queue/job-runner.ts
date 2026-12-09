@@ -1,7 +1,7 @@
 import { fork } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { skipNoticeReason, type ScanxConfig, type SkipReason } from "@scanx/core";
+import { skipNoticeReason, type ScanxConfig, type SkipReason } from "@scanx-sec/core";
 import type { ScanOptions } from "../scan.js";
 
 /** A queued job's scan options: everything but the environment and the abort signal (a child process gets those itself). */

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { renderPdf, type PdfReportMeta, type PdfStatus, type ScanReport } from "@scanx/reporters";
-import { diffScans, previousScanId, type Db } from "@scanx/history";
+import { renderPdf, type PdfReportMeta, type PdfStatus, type ScanReport } from "@scanx-sec/reporters";
+import { diffScans, previousScanId, type Db } from "@scanx-sec/history";
 
 /** A PDF is binary: it goes to a file, never to the terminal. */
 export const PDF_NEEDS_OUTPUT = "--format pdf needs --output <file>";

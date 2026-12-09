@@ -1,5 +1,26 @@
 {
-  "name": "@scanx/rules",
-  "version": "0.1.0",
-  "license": "Apache-2.0"
+  "name": "@scanx-sec/rules",
+  "version": "0.1.1",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DevLink-Tech-Academy/scanx.git",
+    "directory": "packages/rules"
+  },
+  "homepage": "https://github.com/DevLink-Tech-Academy/scanx#readme",
+  "bugs": {
+    "url": "https://github.com/DevLink-Tech-Academy/scanx/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "scanx rules package (internal to the scanx security scanner; install @scanx-sec/cli).",
+  "files": [
+    "*.yaml",
+    "*/*.yaml",
+    "NOTICE"
+  ]
 }

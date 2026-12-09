@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "@scanx/core";
-import { ConsoleReporter, JsonReporter, pdfDocumentModel, type ScanReport } from "@scanx/reporters";
+import type { Finding } from "@scanx-sec/core";
+import { ConsoleReporter, JsonReporter, pdfDocumentModel, type ScanReport } from "@scanx-sec/reporters";
 
 const finding: Finding = {
   ruleId: "secrets-aws-access-key", analyzer: "secrets", severity: "high", message: "AWS key",

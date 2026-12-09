@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ParserPool } from "@scanx/parser";
-import { walk, line, functionUnits, enclosingFunctionName, selectChild, selectPath, nestedScopeOf, getLanguageSupport, type TsNode } from "@scanx/rules-engine";
-import type { LanguageId } from "@scanx/parser";
+import { ParserPool } from "@scanx-sec/parser";
+import { walk, line, functionUnits, enclosingFunctionName, selectChild, selectPath, nestedScopeOf, getLanguageSupport, type TsNode } from "@scanx-sec/rules-engine";
+import type { LanguageId } from "@scanx-sec/parser";
 
 const pool = new ParserPool();
 

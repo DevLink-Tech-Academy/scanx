@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Rule } from "@scanx/rules-engine";
-import { rulesHash } from "scanx";
+import type { Rule } from "@scanx-sec/rules-engine";
+import { rulesHash } from "@scanx-sec/cli";
 
 const rule = (id: string, message: string, extra: Record<string, unknown> = {}) =>
   ({ id, severity: "high", languages: ["javascript"], message, pattern: "eval($X)", ...extra }) as unknown as Rule;

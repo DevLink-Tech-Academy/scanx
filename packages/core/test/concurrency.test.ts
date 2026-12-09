@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mapBounded } from "@scanx/core";
+import { mapBounded } from "@scanx-sec/core";
 
 /** Resolves after `ms`; used to interleave the workers deterministically enough. */
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

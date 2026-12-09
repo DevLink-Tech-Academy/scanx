@@ -1,7 +1,7 @@
 import { GUARD_KINDS, type GuardKind } from "./callsum.js";
 import { parse } from "yaml";
-import { isSeverity } from "@scanx/core";
-import type { LanguageId } from "@scanx/parser";
+import { isSeverity } from "@scanx-sec/core";
+import type { LanguageId } from "@scanx-sec/parser";
 import { getLanguageSupport } from "./languages/index.js";
 import { RULE_ID_RE, VALUE_SHAPES, type ValueShape, VIEW_CONTEXTS, VIEW_SPAN_KINDS, type ViewClause, type Rule, type RulePackFile, type RuleLintError, type PatternClause, type TaintClause, type MetavarConstraint, type ContextOperators, type RouteClause, type KeypathClause, type RuleGroup } from "./schema.js";
 import { parseKeypath } from "./keypath.js";

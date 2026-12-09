@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage } from "@scanx/core";
+import { errorMessage } from "@scanx-sec/core";
 
 describe("errorMessage", () => {
   it("is the message when there is one", () => {

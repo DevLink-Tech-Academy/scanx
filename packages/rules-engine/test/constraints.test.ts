@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ParserPool } from "@scanx/parser";
-import { RuleEngine, type Rule } from "@scanx/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
+import { RuleEngine, type Rule } from "@scanx-sec/rules-engine";
 
 const pool = new ParserPool();
 const run = async (rule: Rule, src: string, file = "a.ts") =>
@@ -108,7 +108,7 @@ describe("not-shape constraint (FP tuning R2)", () => {
     expect(await lines(javaRule(["object"]))).toEqual([5, 6, 8, 9, 10, 11]);
   });
   it("loader: not-shape takes a non-empty list of known shapes", async () => {
-    const { parseRuleFile } = await import("@scanx/rules-engine");
+    const { parseRuleFile } = await import("@scanx-sec/rules-engine");
     const head = "id: t.x\nseverity: high\nlanguages: [java]\nmessage: m\npattern: \"f($X)\"\nconstraints:\n";
     const ok = parseRuleFile(head + "  - { metavar: X, not-shape: [function, object] }\n", "a.yaml");
     expect(ok.errors.filter((e) => e.level !== "warning")).toEqual([]);

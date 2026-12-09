@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SMTPServer } from "smtp-server";
-import { closeDb, migrate, openDb } from "@scanx/history";
+import { closeDb, migrate, openDb } from "@scanx-sec/history";
 import {
   checkConfig, checkDb, checkEnvFile, checkGit, checkService, checkSmtp, checkWebhook, formatChecks, sendTestMail,
 } from "../src/setup/checks.js";

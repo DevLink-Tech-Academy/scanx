@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { claimNext, closeDb, completeRequest, openDb } from "@scanx/history";
+import { claimNext, closeDb, completeRequest, openDb } from "@scanx-sec/history";
 import { runQueue, type QueueArgs } from "../src/commands/queue.js";
 
 const TEST_DB_URL = process.env.SCANX_TEST_DB_URL;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_HISTORY, type HistoryConfig } from "@scanx/core";
+import { DEFAULT_HISTORY, type HistoryConfig } from "@scanx-sec/core";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { embeddedHistoryDir, isEmbedded, maskUrl, quoteSchema, resolveHistorySettings } from "@scanx/history";
+import { embeddedHistoryDir, isEmbedded, maskUrl, quoteSchema, resolveHistorySettings } from "@scanx-sec/history";
 
 // What loadConfig returns for an empty scanx.yaml: nothing about history configured.
 const unset: HistoryConfig = { schema: DEFAULT_HISTORY.schema, connectTimeoutMs: DEFAULT_HISTORY.connectTimeoutMs };

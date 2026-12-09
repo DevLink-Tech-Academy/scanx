@@ -1,9 +1,9 @@
-import { errorMessage, loadConfig } from "@scanx/core";
+import { errorMessage, loadConfig } from "@scanx-sec/core";
 import {
   approveTriage, closeDb, findingForTriage, HistorySchemaTooNewError, listTriage, maskUrl, migrate, openDb, resolveHistorySettings,
   resolveIdentity, revokeTriage, schemaVersion, setTriage, TRIAGE_STATUSES, TriageRuleError,
   type Db, type TriageRow, type TriageState, type TriageStatus,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 
 export type TriageCommand = "list" | "set" | "approve" | "revoke";
 

@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SMTPServer } from "smtp-server";
 import pg from "pg";
-import { runScan, type ScanOptions } from "scanx";
+import { runScan, type ScanOptions } from "@scanx-sec/cli";
 
 /** email.mode new-only against a local SMTP server (no network) and real PostgreSQL (SCANX_TEST_DB_URL). */
 interface Received { to: string[]; raw: string }

@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ParserPool } from "@scanx/parser";
+import { ParserPool } from "@scanx-sec/parser";
 import {
   RuleEngine, applyCallConditions, linkAcrossFiles, type EngineOptions, type FileFacts, type Rule,
-} from "@scanx/rules-engine";
+} from "@scanx-sec/rules-engine";
 
 const pool = new ParserPool();
 

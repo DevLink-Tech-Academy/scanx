@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectLanguage, ParserPool, VIEW_LANGUAGES } from "@scanx/parser";
+import { detectLanguage, ParserPool, VIEW_LANGUAGES } from "@scanx-sec/parser";
 
 describe("detectLanguage", () => {
   it("maps extensions to languages", () => {

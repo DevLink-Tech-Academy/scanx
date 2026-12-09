@@ -1,12 +1,16 @@
 {
-  "name": "scanx",
-  "version": "0.1.0",
+  "name": "@scanx-sec/cli",
+  "version": "0.1.1",
   "description": "Static application security scanner: SAST, secrets detection and dependency vulnerabilities.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/DevLink-Tech-Academy/scanx.git",
     "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/DevLink-Tech-Academy/scanx#readme",
+  "bugs": {
+    "url": "https://github.com/DevLink-Tech-Academy/scanx/issues"
   },
   "type": "module",
   "bin": {
@@ -21,22 +25,23 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
-    "@scanx/ai": "0.1.0",
-    "@scanx/core": "0.1.0",
-    "@scanx/history": "0.1.0",
-    "@scanx/parser": "0.1.0",
-    "@scanx/reporters": "0.1.0",
-    "@scanx/rules": "0.1.0",
-    "@scanx/rules-engine": "0.1.0",
-    "@scanx/sast": "0.1.0",
-    "@scanx/sca": "0.1.0",
-    "@scanx/secrets": "0.1.0",
+    "@scanx-sec/ai": "0.1.0",
+    "@scanx-sec/core": "0.1.0",
+    "@scanx-sec/history": "0.1.0",
+    "@scanx-sec/parser": "0.1.0",
+    "@scanx-sec/reporters": "0.1.0",
+    "@scanx-sec/rules": "0.1.1",
+    "@scanx-sec/rules-engine": "0.1.0",
+    "@scanx-sec/sast": "0.1.0",
+    "@scanx-sec/sca": "0.1.0",
+    "@scanx-sec/secrets": "0.1.0",
     "commander": "^13.0.0",
     "fast-glob": "^3.3.0",
     "nodemailer": "^7.0.13",
@@ -46,5 +51,8 @@
     "@types/nodemailer": "^8.0.2",
     "@types/smtp-server": "^3.5.13",
     "smtp-server": "^3.19.15"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

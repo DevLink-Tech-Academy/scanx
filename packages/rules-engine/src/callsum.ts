@@ -1,5 +1,5 @@
-import type { LanguageId } from "@scanx/parser";
-import { DEFAULT_SUMMARY_ROUNDS } from "@scanx/core";
+import type { LanguageId } from "@scanx-sec/parser";
+import { DEFAULT_SUMMARY_ROUNDS } from "@scanx-sec/core";
 import {
   bindingLeafNames, callReceiverType, nestedScopeOf, paramBindings, selectPath, unitArity, unitNames, walk,
   type NodeIndex, type TsNode, type UnitArity,

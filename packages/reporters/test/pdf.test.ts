@@ -1,7 +1,7 @@
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import type { Finding } from "@scanx/core";
-import { needsNewPage, pdfDocumentModel, renderPdf, type PdfReportMeta, type ScanReport } from "@scanx/reporters";
+import type { Finding } from "@scanx-sec/core";
+import { needsNewPage, pdfDocumentModel, renderPdf, type PdfReportMeta, type ScanReport } from "@scanx-sec/reporters";
 
 const fp = (n: number) => n.toString(16).padStart(64, "0");
 

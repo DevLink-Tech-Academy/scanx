@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeGroupKey, groupFindings, type Finding } from "@scanx/core";
+import { computeGroupKey, groupFindings, type Finding } from "@scanx-sec/core";
 
 const f = (over: Partial<Finding>): Finding => ({
   ruleId: "cs.route-missing-authz", analyzer: "sast", severity: "medium", message: "m",

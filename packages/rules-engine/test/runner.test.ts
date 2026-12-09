@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { ParserPool, type LanguageId, type Tree } from "@scanx/parser";
-import { RuleEngine, runTaintRule, type Rule, suppressByProject } from "@scanx/rules-engine";
+import { ParserPool, type LanguageId, type Tree } from "@scanx-sec/parser";
+import { RuleEngine, runTaintRule, type Rule, suppressByProject } from "@scanx-sec/rules-engine";
 
 const pool = new ParserPool();
 const rule: Rule = {

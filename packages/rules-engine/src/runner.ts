@@ -1,5 +1,5 @@
-import { computeFingerprint, type Finding } from "@scanx/core";
-import { ParserPool, type LanguageId } from "@scanx/parser";
+import { computeFingerprint, type Finding } from "@scanx-sec/core";
+import { ParserPool, type LanguageId } from "@scanx-sec/parser";
 import type { Rule, PatternClause } from "./schema.js";
 import { compilePattern, type CompiledPattern } from "./pattern.js";
 import { matchesAt, norm } from "./matcher.js";

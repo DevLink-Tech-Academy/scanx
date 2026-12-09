@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { ParserPool, RUNTIME_SHIMS, iswupper, iswxdigit, mappedGrammarFiles } from "@scanx/parser";
+import { ParserPool, RUNTIME_SHIMS, iswupper, iswxdigit, mappedGrammarFiles } from "@scanx-sec/parser";
 
 const require = createRequire(import.meta.url);
 

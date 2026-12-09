@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { approveTriage, claimDigestPeriod, claimNext, closeDb, completeRequest, migrate, openDb, revokeTriage, setTriage } from "@scanx/history";
-import { runScan } from "scanx";
+import { approveTriage, claimDigestPeriod, claimNext, closeDb, completeRequest, migrate, openDb, revokeTriage, setTriage } from "@scanx-sec/history";
+import { runScan } from "@scanx-sec/cli";
 import { runQueue } from "../src/commands/queue.js";
 
 const TEST_DB_URL = process.env.SCANX_TEST_DB_URL;

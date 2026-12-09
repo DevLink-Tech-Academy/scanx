@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { loadReport, migrate, projectMainBranch, recordScan } from "@scanx/history";
+import { loadReport, migrate, projectMainBranch, recordScan } from "@scanx-sec/history";
 import { describeDb, freshDb } from "./pg-harness.js";
 import { bigReport, sampleIdentity, sampleMeta, sampleReport } from "./fixtures.js";
 

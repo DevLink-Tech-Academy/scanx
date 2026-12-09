@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { ParserPool } from "@scanx/parser";
-import { RuleEngine, applyProjectConditions, parseRuleFile, type Rule } from "@scanx/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
+import { RuleEngine, applyProjectConditions, parseRuleFile, type Rule } from "@scanx-sec/rules-engine";
 
 const pool = new ParserPool();
 const CTRL = "app.post('/transfer', (req, res) => { res.send(1); });\n";

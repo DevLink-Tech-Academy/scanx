@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { SECRET_PATTERNS } from "@scanx/secrets";
+import { SECRET_PATTERNS } from "@scanx-sec/secrets";
 // A UUID-shaped legacy npm token, assembled here so no token-shaped literal sits in the repository.
 const NPM_UUID = ["01234567", "89ab", "4cde", "8f01", "23456789abcd"].join("-");
 

@@ -1,4 +1,4 @@
-import type { Severity } from "@scanx/core";
+import type { Severity } from "@scanx-sec/core";
 import { isExpansion } from "./filters.js";
 
 export interface SecretPattern {

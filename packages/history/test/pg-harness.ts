@@ -1,7 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe } from "vitest";
-import { closeDb, openDb, type Db } from "@scanx/history";
+import { closeDb, openDb, type Db } from "@scanx-sec/history";
 
 /**
  * PostgreSQL integration tests run only when SCANX_TEST_DB_URL is set (typed

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import {
   computeFingerprint, mapBounded, SEVERITY_ORDER,
   type Analyzer, type AnalyzerContext, type Finding, type ScanTarget, type Severity,
-} from "@scanx/core";
+} from "@scanx-sec/core";
 import { SECRET_PATTERNS } from "./patterns.js";
 import { findEntropySecrets } from "./entropy.js";
 import { isIgnorablePath, isPlaceholderValue, isTestPath, SECRETS_EXTRA_TEST_DIRS } from "./filters.js";

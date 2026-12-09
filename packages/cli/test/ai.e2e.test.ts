@@ -3,10 +3,10 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MockProvider, type TriageProvider } from "@scanx/ai";
-import { loadConfig, type ScanxConfig, type Finding } from "@scanx/core";
-import { SastAnalyzer } from "@scanx/sast";
-import { runScan, runScanWith } from "scanx";
+import { MockProvider, type TriageProvider } from "@scanx-sec/ai";
+import { loadConfig, type ScanxConfig, type Finding } from "@scanx-sec/core";
+import { SastAnalyzer } from "@scanx-sec/sast";
+import { runScan, runScanWith } from "@scanx-sec/cli";
 import { loadDiscoveredRules } from "../src/rules-discovery.js";
 import { createTriageTransform } from "../src/ai-triage.js";
 
@@ -114,22 +114,22 @@ describe("ai triage wiring", () => {
 });
 
 describe("ai package stays off the CLI startup path", () => {
-  // @scanx/ai pulls in provider SDKs. A STATIC import anywhere on the path
-  // scan.ts -> ai-triage.ts -> @scanx/ai loads all of it on every CLI start,
+  // @scanx-sec/ai pulls in provider SDKs. A STATIC import anywhere on the path
+  // scan.ts -> ai-triage.ts -> @scanx-sec/ai loads all of it on every CLI start,
   // including `scanx --help` and every scan with ai disabled (the default).
   // The import must therefore be dynamic and guarded by cfg.ai.enabled. Type-
   // only imports are exempt: they erase at compile time and emit no require.
-  it("neither scan.ts nor ai-triage.ts imports @scanx/ai at module scope", () => {
+  it("neither scan.ts nor ai-triage.ts imports @scanx-sec/ai at module scope", () => {
     for (const rel of ["../src/scan.ts", "../src/ai-triage.ts"]) {
       const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
       for (const line of src.split("\n")) {
-        // A SIDE-EFFECT import (`import "@scanx/ai";`) has no `from` clause and
+        // A SIDE-EFFECT import (`import "@scanx-sec/ai";`) has no `from` clause and
         // would sail past a from-only check while still loading the SDK, so it
         // is rejected outright — there is no type-only form of it.
-        expect(line, `${rel}: side-effect import of @scanx/ai — SDK loads on every CLI start`)
+        expect(line, `${rel}: side-effect import of @scanx-sec/ai — SDK loads on every CLI start`)
           .not.toMatch(/^\s*import\s+["']@scanx\/ai["']/);
         if (!/from\s+["']@scanx\/ai["']/.test(line)) continue;
-        expect(line, `${rel}: top-level value import of @scanx/ai — SDK loads on every CLI start`)
+        expect(line, `${rel}: top-level value import of @scanx-sec/ai — SDK loads on every CLI start`)
           .toMatch(/^\s*import\s+type\s/);
       }
     }

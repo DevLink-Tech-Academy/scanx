@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadBaseline, writeBaseline, type Finding } from "@scanx/core";
+import { loadBaseline, writeBaseline, type Finding } from "@scanx-sec/core";
 
 describe("baseline", () => {
   it("round-trips fingerprints and returns empty set when absent", () => {

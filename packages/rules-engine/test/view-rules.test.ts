@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll } from "vitest";
-import { ParserPool } from "@scanx/parser";
-import { RuleEngine, loadRuleFiles, parseRuleFile, viewSpanMatches, type ViewSpan } from "@scanx/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
+import { RuleEngine, loadRuleFiles, parseRuleFile, viewSpanMatches, type ViewSpan } from "@scanx-sec/rules-engine";
 
 const head = (id: string, langs = "[razor, aspx]") => `id: ${id}\nseverity: medium\nlanguages: ${langs}\nmessage: m\n`;
 const errorsOf = (text: string) => parseRuleFile(text, "v.yaml").errors.filter((e) => e.level !== "warning");

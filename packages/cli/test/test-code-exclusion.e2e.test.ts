@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 
 // The same vulnerable line in production code and in every common test /
 // vendored / generated location. Users expect SAST findings only for code that

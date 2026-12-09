@@ -5,9 +5,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import type { Analyzer } from "@scanx/core";
-import { SecretsAnalyzer } from "@scanx/secrets";
-import { runScan, runScanWith, createBaseline, AVAILABLE_ANALYZERS } from "scanx";
+import type { Analyzer } from "@scanx-sec/core";
+import { SecretsAnalyzer } from "@scanx-sec/secrets";
+import { runScan, runScanWith, createBaseline, AVAILABLE_ANALYZERS } from "@scanx-sec/cli";
 
 const require = createRequire(import.meta.url);
 // packages/cli/test/e2e.test.ts -> repo root is three levels up.

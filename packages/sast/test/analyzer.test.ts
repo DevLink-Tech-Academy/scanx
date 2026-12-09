@@ -3,10 +3,10 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "@scanx/core";
-import { ParserPool, type LanguageId } from "@scanx/parser";
-import type { Rule } from "@scanx/rules-engine";
-import { SastAnalyzer } from "@scanx/sast";
+import { loadConfig } from "@scanx-sec/core";
+import { ParserPool, type LanguageId } from "@scanx-sec/parser";
+import type { Rule } from "@scanx-sec/rules-engine";
+import { SastAnalyzer } from "@scanx-sec/sast";
 
 const cmdInjection: Rule = {
   id: "js.cmd-injection", severity: "critical", languages: ["typescript", "javascript"],
@@ -265,7 +265,7 @@ describe("SastAnalyzer", () => {
   });
 
   it("links a view to its _ViewStart layout before judging its forms (views depth)", async () => {
-    const { rules } = await import("@scanx/rules-engine").then((m) => m.loadRuleFiles([{
+    const { rules } = await import("@scanx-sec/rules-engine").then((m) => m.loadRuleFiles([{
       file: "views.yaml",
       text: readFileSync(fileURLToPath(new URL("../../rules/csharp/views.yaml", import.meta.url)), "utf8"),
     }]));
@@ -287,7 +287,7 @@ describe("SastAnalyzer", () => {
 
   it("links controllers to their views: a clean model is no view source, a tainted or unlinked one is (views depth)", async () => {
     const pack = (f: string) => readFileSync(fileURLToPath(new URL(`../../rules/csharp/${f}`, import.meta.url)), "utf8");
-    const loaded = await import("@scanx/rules-engine").then((m) => m.loadRuleFiles([{ file: "base.yaml", text: pack("base.yaml") }, { file: "views.yaml", text: pack("views.yaml") }]));
+    const loaded = await import("@scanx-sec/rules-engine").then((m) => m.loadRuleFiles([{ file: "base.yaml", text: pack("base.yaml") }, { file: "views.yaml", text: pack("views.yaml") }]));
     const view = "@model Vm\n<div>@Html.Raw(Model.Bio)</div>\n<p>@Html.Raw(ViewBag.Note)</p>\n";
     const files = {
       "Web/Controllers/HomeController.cs": [
@@ -322,7 +322,7 @@ describe("SastAnalyzer", () => {
   });
 
   it("review I4: a view the pre-processor or the linking step throws on degrades to a warning, not a failed run", async () => {
-    const { RuleEngine, loadRuleFiles } = await import("@scanx/rules-engine");
+    const { RuleEngine, loadRuleFiles } = await import("@scanx-sec/rules-engine");
     const { rules } = loadRuleFiles([{
       file: "views.yaml",
       text: readFileSync(fileURLToPath(new URL("../../rules/csharp/views.yaml", import.meta.url)), "utf8"),

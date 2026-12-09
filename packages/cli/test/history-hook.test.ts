@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runScanWith } from "scanx";
+import { runScanWith } from "@scanx-sec/cli";
 import { historyFailureNote } from "../src/history-hook.js";
 
 const err = (message: string, code?: string) => Object.assign(new Error(message), code ? { code } : {});

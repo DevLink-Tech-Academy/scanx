@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newAndFixed } from "@scanx/history";
+import { newAndFixed } from "@scanx-sec/history";
 
 describe("newAndFixed", () => {
   it("splits fingerprints into new, fixed and still present (sorted)", () => {

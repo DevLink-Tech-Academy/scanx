@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFile } from "node:fs/promises";
-import { parseRuleFile, loadRuleFiles, effectiveTaint, substituteMetavars } from "@scanx/rules-engine";
+import { parseRuleFile, loadRuleFiles, effectiveTaint, substituteMetavars } from "@scanx-sec/rules-engine";
 
 const GOOD_SINGLE = `
 id: ts-no-eval

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { JsonReporter, SarifReporter } from "@scanx/reporters";
-import { loadReport, migrate, MIGRATIONS, recordScan, SCHEMA_VERSION, schemaVersion } from "@scanx/history";
+import { JsonReporter, SarifReporter } from "@scanx-sec/reporters";
+import { loadReport, migrate, MIGRATIONS, recordScan, SCHEMA_VERSION, schemaVersion } from "@scanx-sec/history";
 import { describeDb, freshDb } from "./pg-harness.js";
 import { sampleIdentity, sampleMeta, sampleReport } from "./fixtures.js";
 

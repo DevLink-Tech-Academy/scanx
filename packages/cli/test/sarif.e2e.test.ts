@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 
 const require = createRequire(import.meta.url);
 // packages/cli/test/sarif.e2e.test.ts -> repo root is three levels up.

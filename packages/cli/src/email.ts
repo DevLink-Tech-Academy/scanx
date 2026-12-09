@@ -1,5 +1,5 @@
-import { SEVERITY_ORDER, type Finding } from "@scanx/core";
-import { formatLongDate, type PdfReportMeta, type ScanReport } from "@scanx/reporters";
+import { SEVERITY_ORDER, type Finding } from "@scanx-sec/core";
+import { formatLongDate, type PdfReportMeta, type ScanReport } from "@scanx-sec/reporters";
 
 /** SMTP settings — read from the environment only, never from scanx.yaml or code. */
 export interface MailSettings {

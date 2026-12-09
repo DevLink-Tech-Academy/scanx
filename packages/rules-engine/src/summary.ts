@@ -1,6 +1,6 @@
-import type { Finding, TraceStep } from "@scanx/core";
+import type { Finding, TraceStep } from "@scanx-sec/core";
 import { routeFacts } from "./routes.js";
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 import type { Rule, PatternClause } from "./schema.js";
 import type { RuleEngine } from "./runner.js";
 import {

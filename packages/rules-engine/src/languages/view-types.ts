@@ -1,4 +1,4 @@
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 /**
  * The view pre-processor contract (ASP.NET Razor / Web Forms views). A view
  * executor turns a view into host-language code with the SAME line count —

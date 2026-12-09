@@ -1,4 +1,4 @@
-import { computeFingerprint, type Finding } from "@scanx/core";
+import { computeFingerprint, type Finding } from "@scanx-sec/core";
 import type { Rule, ViewClause } from "./schema.js";
 import type { ViewSpan } from "./languages/view-types.js";
 import { norm } from "./matcher.js";

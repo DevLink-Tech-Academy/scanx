@@ -19,3 +19,7 @@ dist/
 .vscode/
 .idea/
 .DS_Store
+
+# copied into each package at publish time
+packages/*/LICENSE
+packages/*/NOTICE

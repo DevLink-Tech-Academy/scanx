@@ -176,7 +176,7 @@ function kotlinDecorations(unit: KtNode): Decoration[] {
  * pack's own `$DATA`/`$X`/`$DB`/`$WV` metavariable-bearing sink patterns DO
  * trip the lint at discovery time, but those warnings are suppressed by
  * origin (rules-discovery.ts's `loadDiscoveredRules`: a warning-level lint
- * note from a rule under the built-in `@scanx/rules` package is never
+ * note from a rule under the built-in `@scanx-sec/rules` package is never
  * surfaced), so scan output stays clean. Lowercase `$id` is untouched by
  * substitution and is fine.
  */

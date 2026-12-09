@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll } from "vitest";
-import { razorToVirtual, type ViewSpan } from "@scanx/rules-engine";
-import { ParserPool } from "@scanx/parser";
+import { razorToVirtual, type ViewSpan } from "@scanx-sec/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
 
 const pool = new ParserPool();
 afterAll(() => pool.dispose());

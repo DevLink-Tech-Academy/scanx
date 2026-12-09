@@ -2,8 +2,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "@scanx/core";
-import { closeDb, migrate, openDb, type Db } from "@scanx/history";
+import { loadConfig } from "@scanx-sec/core";
+import { closeDb, migrate, openDb, type Db } from "@scanx-sec/history";
 import { DigestScheduler } from "../src/queue/digest-scheduler.js";
 import type { runDigest } from "../src/digest.js";
 

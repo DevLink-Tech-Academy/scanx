@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFile } from "node:fs/promises";
-import { ParserPool, type LanguageId, type Tree } from "@scanx/parser";
-import { substituteMetavars, metavarName, compilePattern, walk, findMatches, MV_PREFIX } from "@scanx/rules-engine";
+import { ParserPool, type LanguageId, type Tree } from "@scanx-sec/parser";
+import { substituteMetavars, metavarName, compilePattern, walk, findMatches, MV_PREFIX } from "@scanx-sec/rules-engine";
 
 const pool = new ParserPool();
 

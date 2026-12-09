@@ -1,5 +1,5 @@
-import { DIGEST_DAYS, type ScanxConfig } from "@scanx/core";
-import { claimDigestPeriod, digestSlot, finishDigestPeriod, maskUrl, type Db } from "@scanx/history";
+import { DIGEST_DAYS, type ScanxConfig } from "@scanx-sec/core";
+import { claimDigestPeriod, digestSlot, finishDigestPeriod, maskUrl, type Db } from "@scanx-sec/history";
 import { runDigest } from "../digest.js";
 
 /** A weekly digest covers the week since the previous one. */

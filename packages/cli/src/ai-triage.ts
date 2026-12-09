@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Finding, ScanxConfig } from "@scanx/core";
+import type { Finding, ScanxConfig } from "@scanx-sec/core";
 // TYPE-ONLY, deliberately: these erase at compile time, so nothing here pulls
-// @scanx/ai (and the provider SDKs behind it) onto the CLI's startup path.
+// @scanx-sec/ai (and the provider SDKs behind it) onto the CLI's startup path.
 // The values live behind the `await import` in createTriageTransform.
-import type { TriageInput, TriageProvider, TriageVerdict } from "@scanx/ai";
+import type { TriageInput, TriageProvider, TriageVerdict } from "@scanx-sec/ai";
 
 export type TransformFindings = (findings: Finding[], warn: (m: string) => void) => Promise<Finding[]>;
 
@@ -54,7 +54,7 @@ function applyVerdict(finding: Finding, verdict: TriageVerdict, demoteBelowConfi
  * provider cannot be resolved (e.g. a missing API key) — the caller surfaces
  * `warning` as a scan warning and the scan proceeds unaffected.
  *
- * ASYNC BECAUSE THE IMPORT IS. `@scanx/ai` carries the provider SDKs, and AI
+ * ASYNC BECAUSE THE IMPORT IS. `@scanx-sec/ai` carries the provider SDKs, and AI
  * triage is opt-in and off by default, so loading it at module scope would
  * charge every `scanx scan` and every `scanx --help` for a feature almost no
  * run uses. It is imported HERE, after the `cfg.ai.enabled` gate, so a scan
@@ -72,9 +72,9 @@ export async function createTriageTransform(
 ): Promise<TriageTransformResult> {
   if (!cfg.ai.enabled) return { transform: null };
 
-  let ai: typeof import("@scanx/ai");
+  let ai: typeof import("@scanx-sec/ai");
   try {
-    ai = await import("@scanx/ai");
+    ai = await import("@scanx-sec/ai");
   } catch (err) {
     return { transform: null, warning: `ai: triage unavailable — ${(err as Error).message}` };
   }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { ParserPool } from "@scanx/parser";
-import { routeFacts } from "@scanx/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
+import { routeFacts } from "@scanx-sec/rules-engine";
 
 const pool = new ParserPool();
 type Lang = "typescript" | "javascript" | "python" | "java" | "kotlin" | "go" | "php" | "csharp";

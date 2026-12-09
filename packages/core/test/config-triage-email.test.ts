@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { loadConfig, loadCentralConfig, loadConfigFile, defaultConfigYaml, DEFAULT_EXCLUDES } from "@scanx/core";
+import { loadConfig, loadCentralConfig, loadConfigFile, defaultConfigYaml, DEFAULT_EXCLUDES } from "@scanx-sec/core";
 
 const dir = (yaml?: string) => {
   const d = mkdtempSync(join(tmpdir(), "scanx-cfg-"));

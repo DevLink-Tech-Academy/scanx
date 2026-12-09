@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 import { runHistory } from "../src/commands/history.js";
 
 const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, stdio: "ignore" });

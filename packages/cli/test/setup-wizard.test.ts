@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
 import { parse } from "yaml";
 import { SMTPServer } from "smtp-server";
-import { loadConfig } from "@scanx/core";
+import { loadConfig } from "@scanx-sec/core";
 import { parseEnvFile } from "../src/queue/env-file.js";
 import { AnswersPrompter, SetupCancelled, type Prompter } from "../src/setup/prompt.js";
 import { gitCheckEnv, runSetup, runSetupCheck, type SetupDeps } from "../src/setup/wizard.js";

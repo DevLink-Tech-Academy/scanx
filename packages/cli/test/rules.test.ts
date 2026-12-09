@@ -456,7 +456,7 @@ describe("no-hardcoding guard (rules-cmd.ts)", () => {
   // Mirrors packages/sast/test/analyzer.test.ts's and
   // packages/rules-engine/test/taint.test.ts's executor-invariant guards:
   // rules-cmd.ts consumes detectLanguage/LanguageId (extensions come from
-  // @scanx/parser's EXT_MAP) and must never re-hardcode a grammar node type
+  // @scanx-sec/parser's EXT_MAP) and must never re-hardcode a grammar node type
   // or a language/extension literal of its own.
   it("does not inline grammar node-type literals or language names", () => {
     const src = readFileSync(fileURLToPath(new URL("../src/rules-cmd.ts", import.meta.url)), "utf8");

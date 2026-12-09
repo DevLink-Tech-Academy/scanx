@@ -1,6 +1,6 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { computeFingerprint, type Finding, type Severity } from "@scanx/core";
+import { computeFingerprint, type Finding, type Severity } from "@scanx-sec/core";
 import { pypiName, type Dependency, type Ecosystem } from "./lockfiles/common.js";
 import { compareVersions, cvss3BaseScore } from "./semver.js";
 

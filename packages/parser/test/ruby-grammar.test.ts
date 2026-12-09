@@ -1,6 +1,6 @@
 import { afterAll, describe, it, expect } from "vitest";
 import type Parser from "web-tree-sitter";
-import { ParserPool } from "@scanx/parser";
+import { ParserPool } from "@scanx-sec/parser";
 
 /**
  * Pins the tree-sitter-ruby facts the Ruby executor relies on (spec §4.1 / §4.2),

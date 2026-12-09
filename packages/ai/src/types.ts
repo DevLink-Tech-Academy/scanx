@@ -1,4 +1,4 @@
-import type { Finding } from "@scanx/core";
+import type { Finding } from "@scanx-sec/core";
 
 export interface TriageInput {
   finding: Finding;

@@ -16,7 +16,7 @@ const IS_WIN = process.platform === "win32";
  * as a real subprocess — packages/cli/test/dist-smoke.test.ts,
  * packages/cli/test/sarif.e2e.test.ts, and the two "real CLI ..." tests in
  * packages/cli/test/e2e.test.ts — now need a built `dist/` to resolve their
- * `@scanx/*` imports. On a fresh clone (no dist/, no *.tsbuildinfo), a bare
+ * `@scanx-sec/*` imports. On a fresh clone (no dist/, no *.tsbuildinfo), a bare
  * `npx vitest run` never goes through the root package.json's `pretest`
  * hook (that only fires for `npm test`), so those subprocess-spawning test
  * files each tried to build/verify dist/ themselves — and vitest runs test

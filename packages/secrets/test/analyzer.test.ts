@@ -3,8 +3,8 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SecretsAnalyzer } from "@scanx/secrets";
-import { loadConfig } from "@scanx/core";
+import { SecretsAnalyzer } from "@scanx-sec/secrets";
+import { loadConfig } from "@scanx-sec/core";
 
 /** Synthetic, non-placeholder AWS key id: AKIA + 16 chars from [0-9A-Z]. */
 const FAKE_AWS_KEY = "AKIAQWERTYUIOPASDFGH";

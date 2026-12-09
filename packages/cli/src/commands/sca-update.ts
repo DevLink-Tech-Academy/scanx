@@ -1,5 +1,5 @@
-import { loadConfig } from "@scanx/core";
-import { expandHome, SCA_ECOSYSTEMS, updateAdvisoryDb, type Ecosystem, type FetchLike } from "@scanx/sca";
+import { loadConfig } from "@scanx-sec/core";
+import { expandHome, SCA_ECOSYSTEMS, updateAdvisoryDb, type Ecosystem, type FetchLike } from "@scanx-sec/sca";
 
 export interface ScaUpdateOptions {
   /** Comma-separated ecosystems (default: all of SCA_ECOSYSTEMS). */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeFingerprint, normalizeContext } from "@scanx/core";
+import { computeFingerprint, normalizeContext } from "@scanx-sec/core";
 
 describe("fingerprint", () => {
   it("normalizes whitespace so formatting changes do not alter identity", () => {

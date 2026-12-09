@@ -1,6 +1,6 @@
-import type { Finding } from "@scanx/core";
-import type { ScanReport } from "@scanx/reporters";
-import type { RecordMeta, ScanIdentity } from "@scanx/history";
+import type { Finding } from "@scanx-sec/core";
+import type { ScanReport } from "@scanx-sec/reporters";
+import type { RecordMeta, ScanIdentity } from "@scanx-sec/history";
 
 const fp = (n: number) => n.toString(16).padStart(64, "0");
 

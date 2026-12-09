@@ -1916,7 +1916,7 @@ function runScanCommand(dir, useDist) {
  * `exports` now point at its own `dist/*.js` (packaging fix, see
  * packages/*\/package.json and vitest.config.ts's alias, which routes the
  * test suite back to live `src` so building isn't required to run tests),
- * so `dist/main.js` resolves its `@scanx/*` workspace deps at plain-`node`
+ * so `dist/main.js` resolves its `@scanx-sec/*` workspace deps at plain-`node`
  * runtime once `npx tsc -b` has run. The tsx path below is now a genuine
  * resilience FALLBACK — used only if `dist/main.js` is missing (no build
  * yet) or somehow fails to produce parseable JSON — not the primary path it

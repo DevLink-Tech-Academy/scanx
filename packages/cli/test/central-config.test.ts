@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createBaseline, runScan, ScanTargetError } from "scanx";
+import { createBaseline, runScan, ScanTargetError } from "@scanx-sec/cli";
 
 const KEY = 'const k = "AKIAQWERTYUIOPASDFGH";\n';
 const env = { SCANX_HISTORY: "off" };

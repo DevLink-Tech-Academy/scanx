@@ -1,6 +1,6 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import type pg from "pg";
-import { closeDb, maskUrl, migrate, openDb, quoteSchema } from "@scanx/history";
+import { closeDb, maskUrl, migrate, openDb, quoteSchema } from "@scanx-sec/history";
 import { ROLES_SQL } from "./roles-sql.js";
 
 /** The least-privilege login roles of docs/operations/scanx-roles.sql. */

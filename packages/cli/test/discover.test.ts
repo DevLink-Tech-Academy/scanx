@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverFiles } from "scanx";
-import { DEFAULT_EXCLUDES } from "@scanx/core";
+import { discoverFiles } from "@scanx-sec/cli";
+import { DEFAULT_EXCLUDES } from "@scanx-sec/core";
 
 describe("discoverFiles", () => {
   it("finds files recursively, excludes defaults, forward-slashes paths", async () => {

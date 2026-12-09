@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ParserPool } from "@scanx/parser";
+import { ParserPool } from "@scanx-sec/parser";
 
 describe("ParserPool", () => {
   it("parses TypeScript into a tree with a call expression", async () => {

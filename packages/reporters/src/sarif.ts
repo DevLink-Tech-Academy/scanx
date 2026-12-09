@@ -1,5 +1,5 @@
 import type { Reporter, ScanReport } from "./types.js";
-import type { Finding, Severity, TraceStep } from "@scanx/core";
+import type { Finding, Severity, TraceStep } from "@scanx-sec/core";
 import { dispatchCandidates } from "./dispatch.js";
 
 export interface SarifReporterOptions {

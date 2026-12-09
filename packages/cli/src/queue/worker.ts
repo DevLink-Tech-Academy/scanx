@@ -1,8 +1,8 @@
 import type pg from "pg";
-import { defaultAnalyzers, type AnalyzerName, type ScanxConfig, type Severity } from "@scanx/core";
+import { defaultAnalyzers, type AnalyzerName, type ScanxConfig, type Severity } from "@scanx-sec/core";
 import {
   claimNext, completeRequest, heartbeat, maskUrl, normalizeRemote, QUEUE_CHANNEL, releaseRequest, requeueStale, type Db, type ScanRequest,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 import type { Checkout } from "./git-workspace.js";
 import { AI_ENV, childEnv, forkJobRunner, type JobResult, type JobRunner, type ScanJobOptions } from "./job-runner.js";
 import { gitTokenValues, maskSecrets, repoRefusal } from "./repo-url.js";

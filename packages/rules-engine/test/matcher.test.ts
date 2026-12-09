@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { ParserPool } from "@scanx/parser";
-import { compilePattern, findMatches } from "@scanx/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
+import { compilePattern, findMatches } from "@scanx-sec/rules-engine";
 
 const pool = new ParserPool();
 type Lang = "typescript" | "python" | "go" | "kotlin" | "csharp" | "php" | "java";

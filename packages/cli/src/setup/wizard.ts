@@ -3,8 +3,8 @@ import { chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
-import { DEFAULT_EMAIL, DEFAULT_HISTORY, DEFAULT_QUEUE, loadConfig, loadConfigFile } from "@scanx/core";
-import { maskUrl, pgConfig } from "@scanx/history";
+import { DEFAULT_EMAIL, DEFAULT_HISTORY, DEFAULT_QUEUE, loadConfig, loadConfigFile } from "@scanx-sec/core";
+import { maskUrl, pgConfig } from "@scanx-sec/history";
 import { loadEnvFile } from "../queue/env-file.js";
 import { normalizeRepoUrl, repoAllowed } from "../queue/repo-url.js";
 import { runService, SERVICE_NAME, type ServicePlatform } from "../queue/service.js";

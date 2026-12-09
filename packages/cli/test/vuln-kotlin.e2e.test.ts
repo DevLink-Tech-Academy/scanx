@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 
 // Scanned directly by path, same convention as vuln-go/vuln-java/vuln-php's
 // e2e tests — the fixture is committed on disk so seeded flows and their

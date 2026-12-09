@@ -1,7 +1,7 @@
 # Rule authoring
 
 A rule pack is a YAML file with a `rules:` list, discovered from
-`@scanx/rules` (built in) and `<scanned repo>/.scanx/rules/**` (repo-local):
+`@scanx-sec/rules` (built in) and `<scanned repo>/.scanx/rules/**` (repo-local):
 
 ```yaml
 rules:

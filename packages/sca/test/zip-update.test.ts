@@ -3,7 +3,7 @@ import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync, crc32 } from "node:zlib";
-import { readZip, updateAdvisoryDb, loadAdvisoryDb, matchAdvisories } from "@scanx/sca";
+import { readZip, updateAdvisoryDb, loadAdvisoryDb, matchAdvisories } from "@scanx-sec/sca";
 
 /** A minimal zip writer for tests: stored and deflated entries, central directory, EOCD. */
 function makeZip(entries: { name: string; data: string; deflate?: boolean }[]): Buffer {

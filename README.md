@@ -24,8 +24,18 @@ PostgreSQL database is on another host.
 
 ## Quick start
 
-Node `>=20` and git are required. There is no published npm package yet, so
-run scanx from a clone:
+Node `>=20` is required.
+
+```sh
+# scan the current project without installing anything
+npx @scanx-sec/cli scan .
+
+# or install the `scanx` command
+npm install -g @scanx-sec/cli
+scanx scan /path/to/your/project
+```
+
+To run from source instead (git is also needed):
 
 ```sh
 git clone https://github.com/DevLink-Tech-Academy/scanx.git
@@ -434,7 +444,7 @@ npm workspaces under `packages/`: `core` (types, config, pipeline), `parser`
 executors), `rules` (the built-in YAML rule pack), `sast` / `secrets`
 (analyzers), `sca` (dependency advisories), `reporters` (console / json / sarif / pdf output), `ai` (optional triage
 providers), `history` (scan history in PostgreSQL), `cli` (the `scanx`
-command, published as package name `scanx`).
+command, published as package name `@scanx-sec/cli`).
 
 ## Contributing
 

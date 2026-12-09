@@ -1,6 +1,6 @@
 import type pg from "pg";
-import { groupFindings, type Finding } from "@scanx/core";
-import type { ScanReport } from "@scanx/reporters";
+import { groupFindings, type Finding } from "@scanx-sec/core";
+import type { ScanReport } from "@scanx-sec/reporters";
 import { withTransaction, type Db } from "./db.js";
 import type { ScanIdentity } from "./identity.js";
 

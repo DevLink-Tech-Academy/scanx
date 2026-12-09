@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { closeDb, loadReport, MIGRATIONS, openDb, setTriage, type Db, type NewTriage } from "@scanx/history";
-import { runScan, type ScanOptions } from "scanx";
+import { closeDb, loadReport, MIGRATIONS, openDb, setTriage, type Db, type NewTriage } from "@scanx-sec/history";
+import { runScan, type ScanOptions } from "@scanx-sec/cli";
 
 /** `scanx scan` honouring triage decisions: real PostgreSQL via SCANX_TEST_DB_URL, a throwaway schema per test. */
 const TEST_DB_URL = process.env.SCANX_TEST_DB_URL;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { severityAtLeast, isSeverity, SEVERITY_ORDER, type Finding } from "@scanx/core";
+import { severityAtLeast, isSeverity, SEVERITY_ORDER, type Finding } from "@scanx-sec/core";
 
 describe("severity", () => {
   it("orders severities from critical to info", () => {

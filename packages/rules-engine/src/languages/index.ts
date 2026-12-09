@@ -1,4 +1,4 @@
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 import type { LanguageSupport } from "./types.js";
 import { typescriptSupport } from "./typescript.js";
 import { pythonSupport } from "./python.js";

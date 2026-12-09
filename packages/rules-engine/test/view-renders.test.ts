@@ -1,11 +1,11 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ParserPool } from "@scanx/parser";
+import { ParserPool } from "@scanx-sec/parser";
 import {
   RuleEngine, loadRuleFiles, getLanguageSupport, resolveViewModels, razorToVirtual, emptyFacts,
   type FileFacts, type PreparedView, type ViewRenderFact,
-} from "@scanx/rules-engine";
+} from "@scanx-sec/rules-engine";
 
 const pack = (f: string) => readFileSync(fileURLToPath(new URL(`../../rules/csharp/${f}`, import.meta.url)), "utf8");
 const { rules, extraSources } = loadRuleFiles([{ file: "base.yaml", text: pack("base.yaml") }, { file: "views.yaml", text: pack("views.yaml") }]);

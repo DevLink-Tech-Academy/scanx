@@ -25,8 +25,16 @@ Contents:
 
 ## 1. Install
 
-You need Node.js 20 or later and git. scanx is not on npm yet, so build it
-from a clone:
+You need Node.js 20 or later. Install the `scanx` command from npm:
+
+```sh
+npm install -g @scanx-sec/cli
+scanx --version
+```
+
+Or run it without installing, with `npx @scanx-sec/cli` in place of `scanx`.
+
+To build from source instead (git is also needed), clone the repository:
 
 ```sh
 git clone https://github.com/DevLink-Tech-Academy/scanx.git

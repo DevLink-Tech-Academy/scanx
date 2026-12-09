@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applySuppressions, type Finding } from "@scanx/core";
+import { applySuppressions, type Finding } from "@scanx-sec/core";
 
 function finding(over: Partial<Finding>): Finding {
   return {

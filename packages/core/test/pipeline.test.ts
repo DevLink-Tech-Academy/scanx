@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { processFindings, shouldFail, loadConfig, type Finding } from "@scanx/core";
+import { processFindings, shouldFail, loadConfig, type Finding } from "@scanx-sec/core";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

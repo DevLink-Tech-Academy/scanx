@@ -1,4 +1,4 @@
-import { groupFindings, SEVERITY_ORDER, type Finding, type Severity } from "@scanx/core";
+import { groupFindings, SEVERITY_ORDER, type Finding, type Severity } from "@scanx-sec/core";
 import type { ScanReport } from "./types.js";
 import { triagedText } from "./console.js";
 

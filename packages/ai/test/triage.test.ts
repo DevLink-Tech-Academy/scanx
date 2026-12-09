@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import type { Finding } from "@scanx/core";
+import type { Finding } from "@scanx-sec/core";
 import { parseVerdicts, buildMessages } from "../src/prompt.js";
 import { triageAll } from "../src/index.js";
 import { MockProvider } from "../src/mock.js";

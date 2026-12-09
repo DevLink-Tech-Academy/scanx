@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { DEFAULT_HISTORY, type HistoryConfig } from "@scanx/core";
+import { DEFAULT_HISTORY, type HistoryConfig } from "@scanx-sec/core";
 import { parse as parseConnectionString } from "pg-connection-string";
 
 /** A PostgreSQL server: an explicit URL, or a host / port / database. */

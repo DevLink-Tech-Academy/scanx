@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { SarifReporter, type ScanReport } from "@scanx/reporters";
-import type { Finding } from "@scanx/core";
+import { SarifReporter, type ScanReport } from "@scanx-sec/reporters";
+import type { Finding } from "@scanx-sec/core";
 
 const base: ScanReport = {
   findings: [],
@@ -138,7 +138,7 @@ describe("SarifReporter", () => {
   });
 });
 
-import { computeGroupKey } from "@scanx/core";
+import { computeGroupKey } from "@scanx-sec/core";
 
 describe("SARIF root-cause groups", () => {
   it("marks a grouped result (properties only) and keeps a dispatch property alongside it", () => {

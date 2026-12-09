@@ -1,7 +1,16 @@
 {
-  "name": "@scanx/reporters",
+  "name": "@scanx-sec/reporters",
   "version": "0.1.0",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DevLink-Tech-Academy/scanx.git",
+    "directory": "packages/reporters"
+  },
+  "homepage": "https://github.com/DevLink-Tech-Academy/scanx#readme",
+  "bugs": {
+    "url": "https://github.com/DevLink-Tech-Academy/scanx/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,14 +21,22 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "dependencies": {
-    "@scanx/core": "0.1.0",
+    "@scanx-sec/core": "0.1.0",
     "pdfkit": "^0.17.2",
     "picocolors": "^1.0.0"
   },
   "devDependencies": {
     "@types/pdfkit": "^0.17.6"
-  }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "scanx reporters package (internal to the scanx security scanner; install @scanx-sec/cli)."
 }

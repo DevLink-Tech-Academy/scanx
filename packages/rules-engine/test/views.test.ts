@@ -1,8 +1,8 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ParserPool } from "@scanx/parser";
-import { RuleEngine, loadRuleFiles, ruleMayApply, getLanguageSupport, parseRuleFile } from "@scanx/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
+import { RuleEngine, loadRuleFiles, ruleMayApply, getLanguageSupport, parseRuleFile } from "@scanx-sec/rules-engine";
 
 const base = readFileSync(fileURLToPath(new URL("../../rules/csharp/base.yaml", import.meta.url)), "utf8");
 const viewSources = [

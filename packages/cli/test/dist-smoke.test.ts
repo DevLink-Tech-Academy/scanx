@@ -16,7 +16,7 @@ interface JsonFinding { ruleId: string; file: string }
  * Item A (dist packaging fix) acceptance test: the PUBLISHED shape of the CLI
  * — `node packages/cli/dist/main.js ...`, exactly how an npm-installed
  * consumer (or the `scanx` bin) would invoke it — must resolve its own
- * `@scanx/*` workspace dependencies and produce the real scan output. This
+ * `@scanx-sec/*` workspace dependencies and produce the real scan output. This
  * is deliberately NOT skip-if-no-dist: vitest's `globalSetup`
  * (vitest.global-setup.ts) builds `dist/` ONCE, before any worker (and so
  * before this or any other test file) even starts, so a build failure fails
@@ -44,7 +44,7 @@ describe("dist packaging smoke test (Item A)", () => {
     }
   });
 
-  it("node packages/cli/dist/main.js scans the vendored fixture and resolves @scanx/* deps", () => {
+  it("node packages/cli/dist/main.js scans the vendored fixture and resolves @scanx-sec/* deps", () => {
     const r = spawnSync(process.execPath, [
       DIST_MAIN, "scan", FIXTURE, "--analyzers", "sast", "--format", "json",
     ], { cwd: REPO_ROOT, encoding: "utf8", timeout: 60000 });

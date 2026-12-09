@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import fg from "fast-glob";
-import { DEFAULT_EXCLUDES } from "@scanx/core";
-import { ParserPool, detectLanguage, type LanguageId } from "@scanx/parser";
-import { RuleEngine, parseRuleFile, loadRuleFiles, applyCallConditions, applyProjectConditions } from "@scanx/rules-engine";
+import { DEFAULT_EXCLUDES } from "@scanx-sec/core";
+import { ParserPool, detectLanguage, type LanguageId } from "@scanx-sec/parser";
+import { RuleEngine, parseRuleFile, loadRuleFiles, applyCallConditions, applyProjectConditions } from "@scanx-sec/rules-engine";
 import { discoverRuleFiles, loadDiscoveredRules, builtinRulesDir, formatLintError } from "./rules-discovery.js";
 
 export interface CmdResult { exitCode: 0 | 1; output: string }

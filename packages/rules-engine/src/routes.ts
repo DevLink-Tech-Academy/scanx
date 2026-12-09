@@ -1,4 +1,4 @@
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 import { functionUnits, nestedScopeOf, selectPath, walk, type TsNode } from "./ast.js";
 import { getLanguageSupport } from "./languages/index.js";
 import type { CallRouteSpec, Decoration, DecoratedRouteSpec, LanguageSupport, RouteGroupSpec } from "./languages/types.js";

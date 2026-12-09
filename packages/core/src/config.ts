@@ -24,7 +24,7 @@ export const DEFAULT_SCA: Readonly<ScaConfig> = Object.freeze({
 export interface SastConfig {
   /** Warn (never abort) when the sast analyzer's cross-file linking pass takes
    * longer than this, in milliseconds — see this file's own
-   * `DEFAULT_LINK_BUDGET_MS` (the single source of truth; `@scanx/sast` re-exports it). */
+   * `DEFAULT_LINK_BUDGET_MS` (the single source of truth; `@scanx-sec/sast` re-exports it). */
   linkBudgetMs: number;
   /** Most FLOW-BEARING same-name candidates the cross-file linker will fan out
    * to when import/same-file narrowing leaves more than one candidate (interface
@@ -118,7 +118,7 @@ export interface SastViewsConfig {
 }
 
 /**
- * Structurally identical to `@scanx/ai`'s `AiSettings` — deliberately NOT
+ * Structurally identical to `@scanx-sec/ai`'s `AiSettings` — deliberately NOT
  * imported from there. Dependency direction is ai -> core, so core defines
  * its own local shape and TypeScript's structural typing bridges the two at
  * the cli layer (the only place that depends on both packages).
@@ -135,7 +135,7 @@ export interface AiConfig {
 }
 
 /**
- * Scan history (recorded in PostgreSQL by `@scanx/history`). On by default:
+ * Scan history (recorded in PostgreSQL by `@scanx-sec/history`). On by default:
  * with no `dbUrl` (and no `SCANX_DB_URL`) the recorder connects to
  * `host`/`port`/`database`, taking the user and password from PostgreSQL's own
  * `PGUSER` / `PGPASSWORD` / pgpass — never from here.
@@ -383,14 +383,14 @@ const DEFAULT_FAIL_ON: Severity = "high";
 /**
  * The single source of truth for the sast cross-file-linking budget default.
  * Exported (flows through `index.ts`'s `export * from "./config.js"`) so
- * `@scanx/sast` — which already depends on `@scanx/core` — imports this
+ * `@scanx-sec/sast` — which already depends on `@scanx-sec/core` — imports this
  * instead of redeclaring the literal.
  */
 export const DEFAULT_LINK_BUDGET_MS = 30_000;
 /**
  * The single source of truth for the cross-file linker's dispatch fan-out cap.
- * Exported like {@link DEFAULT_LINK_BUDGET_MS} so `@scanx/rules-engine` and
- * `@scanx/sast` read the tunable from here instead of redeclaring the literal.
+ * Exported like {@link DEFAULT_LINK_BUDGET_MS} so `@scanx-sec/rules-engine` and
+ * `@scanx-sec/sast` read the tunable from here instead of redeclaring the literal.
  * 3 covers the common "interface with a handful of implementations" shape while
  * keeping the false-positive surface of name-only fan-out small; 0 disables it.
  */
@@ -740,7 +740,7 @@ function buildConfig(raw: unknown): ScanxConfig {
       ...(userHist?.enabled !== undefined ? { enabled: userHist.enabled } : {}),
       ...(userHist?.dbUrl !== undefined ? { dbUrl: userHist.dbUrl } : {}),
       ...(userHist?.path !== undefined ? { path: userHist.path } : {}),
-      // Unset keys stay unset so PGHOST / PGPORT / PGDATABASE can apply (see @scanx/history settings).
+      // Unset keys stay unset so PGHOST / PGPORT / PGDATABASE can apply (see @scanx-sec/history settings).
       ...(userHist?.host !== undefined ? { host: userHist.host } : {}),
       ...(userHist?.port !== undefined ? { port: userHist.port } : {}),
       ...(userHist?.database !== undefined ? { database: userHist.database } : {}),

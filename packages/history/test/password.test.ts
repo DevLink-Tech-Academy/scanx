@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pgConfig, resolvePgPassword } from "@scanx/history";
+import { pgConfig, resolvePgPassword } from "@scanx-sec/history";
 
 const params = { host: "db.internal", port: 5433, database: "scans", user: "scanx" };
 let dir: string;

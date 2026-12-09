@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
-import { loadConfig } from "@scanx/core";
+import { loadConfig } from "@scanx-sec/core";
 
 /**
  * Installing `scanx worker` as an OS service: WinSW (Windows), a systemd unit

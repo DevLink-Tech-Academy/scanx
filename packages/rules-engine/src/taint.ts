@@ -1,5 +1,5 @@
-import type { Finding, TraceStep } from "@scanx/core";
-import type { LanguageId } from "@scanx/parser";
+import type { Finding, TraceStep } from "@scanx-sec/core";
+import type { LanguageId } from "@scanx-sec/parser";
 import type { Rule, PatternClause, ContextOperators } from "./schema.js";
 import type { RuleEngine } from "./runner.js";
 import type { CompiledPattern } from "./pattern.js";

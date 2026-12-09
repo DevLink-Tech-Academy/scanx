@@ -1,10 +1,10 @@
-import { errorMessage, type Finding, type ScanxConfig } from "@scanx/core";
-import type { PdfStatus, ScanReport } from "@scanx/reporters";
+import { errorMessage, type Finding, type ScanxConfig } from "@scanx-sec/core";
+import type { PdfStatus, ScanReport } from "@scanx-sec/reporters";
 import { scanStatus } from "./pdf-output.js";
 import {
   activeTriage, closeDb, EMBEDDED_BUSY, latestMainFingerprints, maskUrl, migrate, newAndFixed, openDb, projectMainBranch, recordScan, resolveHistorySettings,
   resolveIdentity, type RecordMeta,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 
 export interface HistoryScanOptions {
   record: boolean;

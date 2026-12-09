@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 import { runHistory } from "../src/commands/history.js";
 
 const TEST_DB_URL = process.env.SCANX_TEST_DB_URL;

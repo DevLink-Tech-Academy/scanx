@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 
 // Scanned directly by path (not via the tmp-dir `repo(...)` helper other e2e
 // tests use) — this fixture is committed on disk under test/fixtures so the

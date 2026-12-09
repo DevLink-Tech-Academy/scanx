@@ -1,4 +1,4 @@
-import { groupFindings, type Finding } from "@scanx/core";
+import { groupFindings, type Finding } from "@scanx-sec/core";
 import type { Reporter, ScanReport } from "./types.js";
 
 /**

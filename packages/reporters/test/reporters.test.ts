@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { ConsoleReporter, JsonReporter, type ScanReport } from "@scanx/reporters";
-import type { Finding } from "@scanx/core";
+import { ConsoleReporter, JsonReporter, type ScanReport } from "@scanx-sec/reporters";
+import type { Finding } from "@scanx-sec/core";
 
 const finding: Finding = {
   ruleId: "secrets-aws-access-key", analyzer: "secrets", severity: "critical",
@@ -120,7 +120,7 @@ describe("JsonReporter", () => {
   });
 });
 
-import { computeGroupKey } from "@scanx/core";
+import { computeGroupKey } from "@scanx-sec/core";
 
 describe("root-cause groups in reports", () => {
   const g = { key: computeGroupKey("cs.route-missing-authz", ""), title: "No global authorization guard", by: "project" as const };

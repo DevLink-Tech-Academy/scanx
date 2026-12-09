@@ -1,4 +1,4 @@
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 import type { FileFacts } from "./summary.js";
 import { arityTakes, type CallableFact, type CallCond, type CallRef, type GuardKind } from "./callsum.js";
 

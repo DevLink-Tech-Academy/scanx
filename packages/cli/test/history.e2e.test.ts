@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { runScan, type ScanOptions } from "scanx";
+import { runScan, type ScanOptions } from "@scanx-sec/cli";
 
 /**
  * End-to-end scan history: real PostgreSQL via SCANX_TEST_DB_URL (typed in the

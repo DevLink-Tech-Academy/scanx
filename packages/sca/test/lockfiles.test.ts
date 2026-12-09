@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseLockfile, isLockfile } from "@scanx/sca";
+import { parseLockfile, isLockfile } from "@scanx-sec/sca";
 
 const fixture = (n: string) => readFileSync(fileURLToPath(new URL(`./fixtures/lockfiles/${n}`, import.meta.url)), "utf8");
 const parse = (n: string, opts: Parameters<typeof parseLockfile>[2] = {}) => parseLockfile(`sub/${n}`, fixture(n), opts);

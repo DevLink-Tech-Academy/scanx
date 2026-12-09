@@ -2,7 +2,7 @@
 import { writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Command } from "commander";
-import { defaultConfigYaml, isSeverity, SEVERITY_ORDER, type AnalyzerName, type Severity } from "@scanx/core";
+import { defaultConfigYaml, isSeverity, SEVERITY_ORDER, type AnalyzerName, type Severity } from "@scanx-sec/core";
 import { runScan, createBaseline, formatFatal, ScanTargetError, AVAILABLE_ANALYZERS } from "./scan.js";
 import { runRulesList, runRulesLint, runRulesTest } from "./rules-cmd.js";
 import { runScaUpdate } from "./commands/sca-update.js";
@@ -42,7 +42,7 @@ function deliverReport(report: string, format: unknown, output: unknown): boolea
   return true;
 }
 
-const program = new Command("scanx").description("scanx application security scanner").version("0.1.0");
+const program = new Command("scanx").description("scanx application security scanner").version("0.1.1");
 
 program.command("scan [path]")
   .description("Scan a directory and gate on findings")

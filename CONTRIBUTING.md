@@ -72,12 +72,12 @@ Apache License, Version 2.0 (see [LICENSE](LICENSE)).
 - Every package's `package.json` points `main` / `exports` / `bin` at its
   compiled `dist/`, so the built CLI runs under plain `node` with no
   TypeScript loader.
-- Unit tests do not use `dist/`: `vitest.config.ts` aliases every `@scanx/*`
+- Unit tests do not use `dist/`: `vitest.config.ts` aliases every `@scanx-sec/*`
   import to that package's `src/`, so tests always run the working tree.
 - A few tests spawn the CLI as a real subprocess and do need `dist/`. It is
   built once in `vitest.global-setup.ts` before any test file runs, so
   `npx vitest run` is safe on a fresh clone.
-- The `@scanx/*` packages are not published to a registry yet, so
+- The `@scanx-sec/*` packages are not published to a registry yet, so
   `npm install scanx` from npm does not work today.
 - On a slow or busy machine a few tests that spawn git can time out when run
   fully in parallel; `npx vitest run --maxWorkers=2` avoids that.

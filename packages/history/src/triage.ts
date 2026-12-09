@@ -1,4 +1,4 @@
-import type { Severity } from "@scanx/core";
+import type { Severity } from "@scanx-sec/core";
 import { withTransaction, type Db } from "./db.js";
 
 /**

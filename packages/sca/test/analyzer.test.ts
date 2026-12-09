@@ -3,8 +3,8 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "@scanx/core";
-import { ScaAnalyzer } from "@scanx/sca";
+import { loadConfig } from "@scanx-sec/core";
+import { ScaAnalyzer } from "@scanx-sec/sca";
 
 const OSV = fileURLToPath(new URL("./fixtures/osv", import.meta.url));
 const LOCK = JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies: { lodash: "^4" } }, "node_modules/lodash": { version: "4.17.20" } } }, null, 2);

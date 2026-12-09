@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 
 // Scanned directly by path, same convention as vuln-go.e2e.test.ts and
 // vuln-php.e2e.test.ts — the fixture is committed on disk so seeded flows

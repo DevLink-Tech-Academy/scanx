@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closeDb, EMBEDDED_BUSY, migrate, openDb, SCHEMA_VERSION, schemaVersion, withTransaction, type Db } from "@scanx/history";
+import { closeDb, EMBEDDED_BUSY, migrate, openDb, SCHEMA_VERSION, schemaVersion, withTransaction, type Db } from "@scanx-sec/history";
 
 /**
  * The built-in scan history database (PGlite). These run everywhere: they need

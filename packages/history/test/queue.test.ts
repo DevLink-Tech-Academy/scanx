@@ -3,7 +3,7 @@ import pg from "pg";
 import {
   cancelRequest, claimNext, closeDb, completeRequest, getRequest, heartbeat, listRequests, migrate, MIGRATIONS, openDb,
   QUEUE_CHANNEL, releaseRequest, requeueStale, retryRequest, SCHEMA_VERSION, schemaVersion, submitRequest,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 import { describeDb, freshDb, testSettings, TEST_DB_URL } from "./pg-harness.js";
 
 const base = { repoUrl: "https://github.com/acme/app", requestedBy: "alice", source: "cli" as const, maxAttempts: 3 };

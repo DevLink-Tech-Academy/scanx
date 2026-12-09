@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configNamesAnalyzers, defaultAnalyzers, loadConfig, defaultConfigYaml, DEFAULT_EXCLUDES, DEFAULT_HISTORY, DEFAULT_QUEUE, DEFAULT_SECRETS_VALUE_ALLOW_PATTERNS, DEFAULT_SUMMARY_ROUNDS } from "@scanx/core";
+import { configNamesAnalyzers, defaultAnalyzers, loadConfig, defaultConfigYaml, DEFAULT_EXCLUDES, DEFAULT_HISTORY, DEFAULT_QUEUE, DEFAULT_SECRETS_VALUE_ALLOW_PATTERNS, DEFAULT_SUMMARY_ROUNDS } from "@scanx-sec/core";
 
 describe("configNamesAnalyzers / defaultAnalyzers", () => {
   const dir = (yaml?: string) => {

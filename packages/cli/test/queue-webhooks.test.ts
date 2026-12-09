@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadConfig } from "@scanx/core";
-import { closeDb, listRequests, migrate, openDb, type NewRequest } from "@scanx/history";
+import { loadConfig } from "@scanx-sec/core";
+import { closeDb, listRequests, migrate, openDb, type NewRequest } from "@scanx-sec/history";
 import { healthBody, startWebhookServer } from "../src/queue/webhooks.js";
 
 const fixture = (n: string) => readFileSync(fileURLToPath(new URL(`./fixtures/webhooks/${n}`, import.meta.url)), "utf8");

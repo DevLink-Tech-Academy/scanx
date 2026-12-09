@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { detectLanguage } from "@scanx/parser";
+import { detectLanguage } from "@scanx-sec/parser";
 import { builtinRulesDir, FAMILY_REGISTRY_FILE } from "./rules-discovery.js";
 import { EXPECT_MARKER } from "./rules-cmd.js";
 

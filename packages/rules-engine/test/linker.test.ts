@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ParserPool } from "@scanx/parser";
-import { RuleEngine, collectFileFacts, linkAcrossFiles, type FileFacts, type Rule } from "@scanx/rules-engine";
+import { ParserPool } from "@scanx-sec/parser";
+import { RuleEngine, collectFileFacts, linkAcrossFiles, type FileFacts, type Rule } from "@scanx-sec/rules-engine";
 
 // DAO / ROUTE / whereRule: same constants as summary.test.ts — duplicated here
 // verbatim (tests must be independently runnable).

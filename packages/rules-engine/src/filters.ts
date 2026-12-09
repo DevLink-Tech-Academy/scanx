@@ -1,4 +1,4 @@
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 import type { ContextOperators, Rule, ValueShape } from "./schema.js";
 import type { CompiledPattern } from "./pattern.js";
 import { enclosingFunctionName, selectPath, walk, type TsNode } from "./ast.js";

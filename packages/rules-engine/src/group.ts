@@ -1,4 +1,4 @@
-import { computeGroupKey, type FindingGroupRef } from "@scanx/core";
+import { computeGroupKey, type FindingGroupRef } from "@scanx-sec/core";
 import type { Rule } from "./schema.js";
 
 /** The finding's root-cause group for a rule that declares one; spread into the finding. */

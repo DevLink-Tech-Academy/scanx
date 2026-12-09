@@ -1,5 +1,5 @@
-import { errorMessage, loadConfig } from "@scanx/core";
-import { closeDb, HistorySchemaTooNewError, maskUrl, openDb, resolveHistorySettings, schemaVersion } from "@scanx/history";
+import { errorMessage, loadConfig } from "@scanx-sec/core";
+import { closeDb, HistorySchemaTooNewError, maskUrl, openDb, resolveHistorySettings, schemaVersion } from "@scanx-sec/history";
 import { parseSince, runDigest } from "../digest.js";
 import { SCANX_VERSION } from "../version.js";
 

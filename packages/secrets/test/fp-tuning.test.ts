@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SecretsAnalyzer, findEntropySecrets, isPlaceholderValue, isIgnorablePath } from "@scanx/secrets";
-import { loadConfig } from "@scanx/core";
+import { SecretsAnalyzer, findEntropySecrets, isPlaceholderValue, isIgnorablePath } from "@scanx-sec/secrets";
+import { loadConfig } from "@scanx-sec/core";
 
 // All values below are synthetic.
 const REAL = "Zx9Kq2Lm8Np4Rt6Vb1Wc3Yd5";

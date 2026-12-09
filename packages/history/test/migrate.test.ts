@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { closeDb, migrate, openDb, SCHEMA_VERSION, schemaVersion } from "@scanx/history";
+import { closeDb, migrate, openDb, SCHEMA_VERSION, schemaVersion } from "@scanx-sec/history";
 import { describeDb, freshDb, TEST_DB_URL } from "./pg-harness.js";
 
 describeDb("migrate (PostgreSQL)", () => {

@@ -2,9 +2,9 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "@scanx/core";
-import { loadRuleFiles } from "@scanx/rules-engine";
-import { SastAnalyzer } from "@scanx/sast";
+import { loadConfig } from "@scanx-sec/core";
+import { loadRuleFiles } from "@scanx-sec/rules-engine";
+import { SastAnalyzer } from "@scanx-sec/sast";
 
 /**
  * FP tuning Phase 2 review probes: every finding the Phase 1 build reports on these

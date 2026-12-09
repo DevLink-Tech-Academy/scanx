@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isIgnorablePath, isPlaceholderValue } from "@scanx/secrets";
+import { isIgnorablePath, isPlaceholderValue } from "@scanx-sec/secrets";
 
 describe("isIgnorablePath", () => {
   it("ignores docs, examples, lockfiles (test code is scanned at secrets.testSeverity — FP tuning S4)", () => {

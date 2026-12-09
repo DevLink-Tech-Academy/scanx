@@ -1,4 +1,4 @@
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 import type { VirtualView } from "./languages/view-types.js";
 import { getLanguageSupport } from "./languages/index.js";
 import type { FileFacts } from "./summary.js";

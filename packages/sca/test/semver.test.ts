@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compareVersions, cvss3BaseScore } from "@scanx/sca";
+import { compareVersions, cvss3BaseScore } from "@scanx-sec/sca";
 
 const ascending = (eco: Parameters<typeof compareVersions>[0], vs: string[]) => {
   for (let i = 0; i + 1 < vs.length; i++) expect(compareVersions(eco, vs[i]!, vs[i + 1]!), `${vs[i]} < ${vs[i + 1]}`).toBeLessThan(0);

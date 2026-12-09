@@ -1,4 +1,4 @@
-import type { LanguageId } from "@scanx/parser";
+import type { LanguageId } from "@scanx-sec/parser";
 // TYPE-ONLY (erased at emit): `ast.ts` imports `getLanguageSupport` at runtime,
 // so a value import here would close a module cycle. `TsNode` is a type.
 import type { TsNode } from "../ast.js";

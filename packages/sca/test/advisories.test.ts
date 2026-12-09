@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { fileURLToPath } from "node:url";
-import { loadAdvisoryDb, matchAdvisories, isAffected, type Dependency } from "@scanx/sca";
+import { loadAdvisoryDb, matchAdvisories, isAffected, type Dependency } from "@scanx-sec/sca";
 
 const OSV = fileURLToPath(new URL("./fixtures/osv", import.meta.url));
 const dep = (ecosystem: Dependency["ecosystem"], name: string, version: string, line = 1): Dependency =>

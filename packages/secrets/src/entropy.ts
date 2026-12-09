@@ -1,4 +1,4 @@
-import { DEFAULT_SECRETS_VALUE_ALLOW_PATTERNS } from "@scanx/core";
+import { DEFAULT_SECRETS_VALUE_ALLOW_PATTERNS } from "@scanx-sec/core";
 import { expansionDefault, isExpansion } from "./filters.js";
 
 export function shannonEntropy(s: string): number {

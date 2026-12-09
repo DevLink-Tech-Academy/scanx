@@ -1,5 +1,5 @@
-import { computeFingerprint, DEFAULT_LINK_FANOUT_MAX, DEFAULT_LINK_RAW_WIDTH_MAX, type Finding, type TraceStep } from "@scanx/core";
-import type { LanguageId } from "@scanx/parser";
+import { computeFingerprint, DEFAULT_LINK_FANOUT_MAX, DEFAULT_LINK_RAW_WIDTH_MAX, type Finding, type TraceStep } from "@scanx-sec/core";
+import type { LanguageId } from "@scanx-sec/parser";
 import type { Rule } from "./schema.js";
 import { getLanguageSupport } from "./languages/index.js";
 import type { FileFacts, FnSummary } from "./summary.js";
@@ -111,7 +111,7 @@ function arityAccepts(s: FnSummary, argCount: number): boolean {
   return s.varargs === true ? argCount >= s.paramCount - 1 : argCount === s.paramCount;
 }
 
-/** Tunables of the linking pass. Defaults live in `@scanx/core`'s config, the
+/** Tunables of the linking pass. Defaults live in `@scanx-sec/core`'s config, the
  * single source of truth; nothing here re-declares a literal. */
 export interface LinkOptions {
   /**

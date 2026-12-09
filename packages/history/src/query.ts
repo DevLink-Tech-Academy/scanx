@@ -1,5 +1,5 @@
-import { SEVERITY_ORDER, type AnalyzerName, type Finding, type Severity, type TraceStep } from "@scanx/core";
-import type { ScanReport } from "@scanx/reporters";
+import { SEVERITY_ORDER, type AnalyzerName, type Finding, type Severity, type TraceStep } from "@scanx-sec/core";
+import type { ScanReport } from "@scanx-sec/reporters";
 import { newAndFixed } from "./compare.js";
 import type { Db } from "./db.js";
 

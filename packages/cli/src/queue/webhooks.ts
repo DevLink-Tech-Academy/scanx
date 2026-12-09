@@ -1,8 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { ScanxConfig } from "@scanx/core";
-import { maskUrl, queueCounts, submitRequest, type Db, type NewRequest } from "@scanx/history";
+import type { ScanxConfig } from "@scanx-sec/core";
+import { maskUrl, queueCounts, submitRequest, type Db, type NewRequest } from "@scanx-sec/history";
 import { maskSecrets, normalizeRepoUrl, repoRefusal } from "./repo-url.js";
 import { workerSecrets } from "./worker.js";
 

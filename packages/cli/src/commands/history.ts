@@ -1,10 +1,10 @@
-import { errorMessage, loadConfig, type Finding, type ScanxConfig } from "@scanx/core";
-import { ConsoleReporter, JsonReporter, renderPdf, SarifReporter } from "@scanx/reporters";
+import { errorMessage, loadConfig, type Finding, type ScanxConfig } from "@scanx-sec/core";
+import { ConsoleReporter, JsonReporter, renderPdf, SarifReporter } from "@scanx-sec/reporters";
 import {
   closeDb, diffScans, HistorySchemaTooNewError, listIssues, listScans, loadReport, maskUrl, migrate, openDb, previousScanId,
   projectMainBranch, resolveHistorySettings, scanRow, schemaVersion,
   resolveIdentity, resolveScanRef, ScanNotFoundError, SCHEMA_VERSION, trend, type Db,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 import { PDF_NEEDS_OUTPUT, scanStatus, sourceLineReader, writePdfFile } from "../pdf-output.js";
 import { emailReport, reportFilename } from "../email.js";
 import { basename } from "node:path";

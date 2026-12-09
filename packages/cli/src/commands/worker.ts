@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import { resolve } from "node:path";
-import { configNamesAnalyzers, errorMessage, loadConfig } from "@scanx/core";
-import { closeDb, isEmbedded, maskUrl, migrate, openDb, resolveHistorySettings } from "@scanx/history";
+import { configNamesAnalyzers, errorMessage, loadConfig } from "@scanx-sec/core";
+import { closeDb, isEmbedded, maskUrl, migrate, openDb, resolveHistorySettings } from "@scanx-sec/history";
 import { startWebhookServer } from "../queue/webhooks.js";
 import { GitWorkspace } from "../queue/git-workspace.js";
 import { loadEnvFile, mergeEnv } from "../queue/env-file.js";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeTriage, approveTriage, findingForTriage, listTriage, migrate, recordScan, revokeTriage, samePerson, setTriage,
   TriageRuleError, validateTriage, type Db, type NewTriage,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 import { describeDb, freshDb } from "./pg-harness.js";
 import { sampleIdentity, sampleMeta, sampleReport } from "./fixtures.js";
 

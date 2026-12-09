@@ -1,6 +1,6 @@
 import pc from "picocolors";
 import type { Reporter, ScanReport } from "./types.js";
-import { groupFindings, type Finding, type FindingGroup, type Severity, type TraceStep } from "@scanx/core";
+import { groupFindings, type Finding, type FindingGroup, type Severity, type TraceStep } from "@scanx-sec/core";
 import { dispatchCandidates } from "./dispatch.js";
 
 const SEV_COLOR: Record<Severity, (s: string) => string> = {
@@ -10,7 +10,7 @@ const SEV_COLOR: Record<Severity, (s: string) => string> = {
 interface AiMetadata { verdict: string; confidence: number; rationale: string }
 
 /** `finding.metadata.ai` is untyped `unknown` at this layer (reporters does not
- * depend on @scanx/ai) — a minimal runtime shape check, not a full parse. */
+ * depend on @scanx-sec/ai) — a minimal runtime shape check, not a full parse. */
 function asAiMetadata(v: unknown): AiMetadata | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;

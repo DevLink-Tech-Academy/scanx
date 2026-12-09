@@ -1,9 +1,9 @@
 import { expect, it, vi } from "vitest";
-import type { Finding, Severity } from "@scanx/core";
+import type { Finding, Severity } from "@scanx-sec/core";
 import {
   diffScans, latestMainFingerprints, listIssues, listScans, migrate, previousScanId, recordScan, scanFingerprints, scanRow, trend,
   type Db,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 import { describeDb, freshDb } from "./pg-harness.js";
 import { sampleIdentity, sampleMeta, sampleReport } from "./fixtures.js";
 

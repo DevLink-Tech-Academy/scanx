@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 import { runScaUpdate } from "../src/commands/sca-update.js";
 
 const OSV = fileURLToPath(new URL("../../sca/test/fixtures/osv", import.meta.url)).replace(/\\/g, "/");

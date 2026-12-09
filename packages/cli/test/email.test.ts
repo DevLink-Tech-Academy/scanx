@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "@scanx/core";
-import type { ScanReport } from "@scanx/reporters";
+import type { Finding } from "@scanx-sec/core";
+import type { ScanReport } from "@scanx-sec/reporters";
 import { maskSecret, reportEmail, reportRecipient, resolveMailSettings, skippedBy } from "../src/email.js";
 
 const env = {

@@ -1,5 +1,5 @@
-import { SEVERITY_ORDER, type ScanxConfig } from "@scanx/core";
-import { maskUrl, openFindings, type Db, type OpenFinding } from "@scanx/history";
+import { SEVERITY_ORDER, type ScanxConfig } from "@scanx-sec/core";
+import { maskUrl, openFindings, type Db, type OpenFinding } from "@scanx-sec/history";
 import { bySeverity, emailDomainAllowed, maskSecret, ownerAddress, resolveMailSettings, sendMail, skippedBy } from "./email.js";
 
 /** One person's weekly digest. */

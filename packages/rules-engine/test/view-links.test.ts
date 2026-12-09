@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { razorToVirtual, aspxToVirtual, linkViewSpans, type PreparedView, type ViewSpan } from "@scanx/rules-engine";
+import { razorToVirtual, aspxToVirtual, linkViewSpans, type PreparedView, type ViewSpan } from "@scanx-sec/rules-engine";
 
 /** Prepares a project's views (path -> source) and links them. */
 function link(files: Record<string, string>): Map<string, ViewSpan[]> {

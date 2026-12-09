@@ -1,16 +1,38 @@
 {
-  "name": "@scanx/ai",
+  "name": "@scanx-sec/ai",
   "version": "0.1.0",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DevLink-Tech-Academy/scanx.git",
+    "directory": "packages/ai"
+  },
+  "homepage": "https://github.com/DevLink-Tech-Academy/scanx#readme",
+  "bugs": {
+    "url": "https://github.com/DevLink-Tech-Academy/scanx/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
-  "files": ["dist"],
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
   "dependencies": {
-    "@scanx/core": "0.1.0",
+    "@scanx-sec/core": "0.1.0",
     "@anthropic-ai/sdk": "^0.127.0"
-  }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "scanx ai package (internal to the scanx security scanner; install @scanx-sec/cli)."
 }

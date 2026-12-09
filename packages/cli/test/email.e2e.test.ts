@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SMTPServer } from "smtp-server";
-import { newOnlyPlan, runScan } from "scanx";
+import { newOnlyPlan, runScan } from "@scanx-sec/cli";
 
 interface Received { from: string; to: string[]; raw: string; user?: string; password?: string }
 

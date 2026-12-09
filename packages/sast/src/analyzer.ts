@@ -3,12 +3,12 @@ import { join } from "node:path";
 import {
   DEFAULT_LINK_BUDGET_MS, DEFAULT_LINK_FANOUT_MAX, DEFAULT_LINK_RAW_WIDTH_MAX, DEFAULT_SAST_TEST_DIRS, mapBounded,
   type Analyzer, type AnalyzerContext, type Finding, type ScanTarget,
-} from "@scanx/core";
-import { ParserPool, detectLanguage, type LanguageId } from "@scanx/parser";
+} from "@scanx-sec/core";
+import { ParserPool, detectLanguage, type LanguageId } from "@scanx-sec/parser";
 import {
   RuleEngine, emptyFacts, getLanguageSupport, ruleMayApply, linkAcrossFiles, applyProjectConditions, applyCallConditions, linkViewSpans, resolveViewModels,
   type AnalyzeOptions, type FileFacts, type PatternClause, type PreparedView, type Rule,
-} from "@scanx/rules-engine";
+} from "@scanx-sec/rules-engine";
 
 /**
  * Files above this are not parsed. Tree-sitter builds an in-memory CST several
@@ -29,8 +29,8 @@ export const CONCURRENCY = 8;
  * Defaults for the cross-file linking pass: the budget (ms) before `run` warns
  * about it, and the linker's dispatch fan-out cap. Overridable per scan via
  * `SastAnalyzerOptions`, which the CLI feeds from `ScanxConfig.sast`. Both are
- * defined once in `@scanx/core` (a real dependency of this package — see
- * package.json) and re-exported here so `@scanx/sast` consumers keep the same
+ * defined once in `@scanx-sec/core` (a real dependency of this package — see
+ * package.json) and re-exported here so `@scanx-sec/sast` consumers keep the same
  * import surface.
  */
 export { DEFAULT_LINK_BUDGET_MS, DEFAULT_LINK_FANOUT_MAX, DEFAULT_LINK_RAW_WIDTH_MAX };
@@ -44,7 +44,7 @@ export interface SastAnalyzerOptions {
   /**
    * Cap on the linker's tier-2 dispatch fan-out (0 disables it), fed by the CLI
    * from `ScanxConfig.sast.linkFanoutMax`. Same plumbing as `linkBudgetMs`: the
-   * default lives once, in `@scanx/core`.
+   * default lives once, in `@scanx-sec/core`.
    */
   linkFanoutMax?: number;
   /** Total-width bound on that fan-out (0 = none), from

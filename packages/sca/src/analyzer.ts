@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
-import type { Analyzer, AnalyzerContext, Finding, ScanTarget } from "@scanx/core";
+import type { Analyzer, AnalyzerContext, Finding, ScanTarget } from "@scanx-sec/core";
 import { isLockfile, manifestFor, parseLockfile, parseRequirements, type Dependency, type Ecosystem } from "./lockfiles/index.js";
 import { loadAdvisoryDb, matchAdvisories } from "./advisories.js";
 

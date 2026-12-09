@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { normalizeRemote, resolveIdentity } from "@scanx/history";
+import { normalizeRemote, resolveIdentity } from "@scanx-sec/history";
 
 const git = (cwd: string, ...a: string[]) =>
   execFileSync("git", a, { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();

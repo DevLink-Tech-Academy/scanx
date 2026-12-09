@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "@scanx/core";
+import type { Finding } from "@scanx-sec/core";
 import {
   claimDigestPeriod, closeDb, digestSlot, finishDigestPeriod, migrate, openDb, openFindings, recordScan, setTriage, type Db,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 import { describeDb, freshDb, testSettings } from "./pg-harness.js";
 import { sampleIdentity, sampleMeta, sampleReport } from "./fixtures.js";
 

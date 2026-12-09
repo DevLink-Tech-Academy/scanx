@@ -1,4 +1,4 @@
-import type { Finding, ScanSummary, Severity } from "@scanx/core";
+import type { Finding, ScanSummary, Severity } from "@scanx-sec/core";
 
 export interface ScanReport {
   findings: Finding[];

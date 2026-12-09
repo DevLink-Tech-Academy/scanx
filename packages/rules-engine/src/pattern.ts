@@ -1,4 +1,4 @@
-import { ParserPool, type LanguageId } from "@scanx/parser";
+import { ParserPool, type LanguageId } from "@scanx-sec/parser";
 import type { TsNode } from "./ast.js";
 import { getLanguageSupport } from "./languages/index.js";
 import type { LanguageSupport, PatternWrapper, WrappedPattern } from "./languages/types.js";

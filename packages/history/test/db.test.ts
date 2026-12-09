@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withTransaction, type Db } from "@scanx/history";
+import { withTransaction, type Db } from "@scanx-sec/history";
 
 function fakeDb() {
   const released: unknown[][] = [];

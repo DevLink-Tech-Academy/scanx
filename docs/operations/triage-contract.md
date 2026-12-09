@@ -1,6 +1,6 @@
 # Triage contract (for every writer of `scanx.triage`)
 
-scanx (`scanx triage`, `@scanx/history` `triage.ts`) and any dashboard you connect both write
+scanx (`scanx triage`, `@scanx-sec/history` `triage.ts`) and any dashboard you connect both write
 triage decisions into the scan-history database. A dashboard writes with its own SQL, so this
 page is the contract both sides keep. The table's CHECK constraints enforce every rule
 marked **(DB)**; the rules marked **(writer)** depend on configuration and must be

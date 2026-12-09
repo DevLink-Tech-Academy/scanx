@@ -2,11 +2,11 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { readFile } from "node:fs/promises";
 import fg from "fast-glob";
-import { loadRuleFiles, type Rule, type RuleLintError, type PatternClause } from "@scanx/rules-engine";
-import type { LanguageId } from "@scanx/parser";
+import { loadRuleFiles, type Rule, type RuleLintError, type PatternClause } from "@scanx-sec/rules-engine";
+import type { LanguageId } from "@scanx-sec/parser";
 
 /**
- * Rule-pack yaml files are discovered from two roots: the built-in `@scanx/rules`
+ * Rule-pack yaml files are discovered from two roots: the built-in `@scanx-sec/rules`
  * package (shipped alongside the CLI) and `<rootDir>/.scanx/rules/**` (repo-authored
  * packs). Both are globbed the same way, so a repo's custom rules and the starter
  * pack are indistinguishable to the loader — only `rules list`'s "origin" column
@@ -18,13 +18,13 @@ const YAML_GLOB = "**/*.{yaml,yml}";
  * platform-independent too. */
 const fwd = (p: string): string => p.replace(/\\/g, "/");
 
-/** The family registry's file name in the built-in `@scanx/rules` package (see coverage.ts). */
+/** The family registry's file name in the built-in `@scanx-sec/rules` package (see coverage.ts). */
 export const FAMILY_REGISTRY_FILE = "families.yaml";
 
-/** Absolute, forward-slash path to the installed `@scanx/rules` package directory. */
+/** Absolute, forward-slash path to the installed `@scanx-sec/rules` package directory. */
 export function builtinRulesDir(): string {
   const require = createRequire(import.meta.url);
-  return fwd(dirname(require.resolve("@scanx/rules/package.json")));
+  return fwd(dirname(require.resolve("@scanx-sec/rules/package.json")));
 }
 
 async function globYaml(dir: string, ignore: string[] = []): Promise<string[]> {
@@ -83,7 +83,7 @@ export function formatLintError(e: RuleLintError): string {
  * ORIGIN-BASED WARNING SUPPRESSION (Task 7 fix round, controller ruling
  * pulled forward from Task 8): a WARNING-level lint note (e.g. the php
  * metavar-collision note, spec §5) on a rule from the BUILT-IN pack
- * (shipped under `@scanx/rules`, resolved the same way `runRulesList`
+ * (shipped under `@scanx-sec/rules`, resolved the same way `runRulesList`
  * already distinguishes origin — by path prefix against
  * {@link builtinRulesDir}) is not actionable for the person running a scan:
  * the built-in pack is shipped, reviewed content, not something a scan

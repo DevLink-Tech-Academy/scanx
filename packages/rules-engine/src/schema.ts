@@ -1,6 +1,6 @@
 import type { GuardKind } from "./callsum.js";
-import type { Severity } from "@scanx/core";
-import type { LanguageId } from "@scanx/parser";
+import type { Severity } from "@scanx-sec/core";
+import type { LanguageId } from "@scanx-sec/parser";
 
 export const RULE_ID_RE = /^[a-z0-9][a-z0-9.\-]*$/;
 

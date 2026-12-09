@@ -1,18 +1,40 @@
 {
-  "name": "@scanx/rules-engine",
+  "name": "@scanx-sec/rules-engine",
   "version": "0.1.0",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DevLink-Tech-Academy/scanx.git",
+    "directory": "packages/rules-engine"
+  },
+  "homepage": "https://github.com/DevLink-Tech-Academy/scanx#readme",
+  "bugs": {
+    "url": "https://github.com/DevLink-Tech-Academy/scanx/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
-  "files": ["dist"],
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
   "dependencies": {
-    "@scanx/core": "0.1.0",
-    "@scanx/parser": "0.1.0",
+    "@scanx-sec/core": "0.1.0",
+    "@scanx-sec/parser": "0.1.0",
     "web-tree-sitter": "^0.20.8",
     "yaml": "^2.5.0"
-  }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "scanx rules-engine package (internal to the scanx security scanner; install @scanx-sec/cli)."
 }

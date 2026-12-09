@@ -1,6 +1,6 @@
 import Parser from "web-tree-sitter";
-import type { TraceStep } from "@scanx/core";
-import type { LanguageId } from "@scanx/parser";
+import type { TraceStep } from "@scanx-sec/core";
+import type { LanguageId } from "@scanx-sec/parser";
 import { getLanguageSupport } from "./languages/index.js";
 // TYPE-ONLY (erased at emit), the mirror of the type-only import types.ts
 // already takes from this module: a value import either way would close a

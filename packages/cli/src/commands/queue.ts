@@ -1,10 +1,10 @@
 import { userInfo } from "node:os";
-import { errorMessage, isSeverity, loadConfig, SEVERITY_ORDER } from "@scanx/core";
+import { errorMessage, isSeverity, loadConfig, SEVERITY_ORDER } from "@scanx-sec/core";
 import {
   cancelRequest, closeDb, DuplicateLiveRequestError, getRequest, HistorySchemaTooNewError, listRequests, maskUrl, migrate, openDb,
   isEmbedded, REQUEST_STATUSES, resolveHistorySettings, retryRequest, SCHEMA_VERSION, schemaVersion, submitRequest,
   type Db, type RequestStatus, type ScanRequest,
-} from "@scanx/history";
+} from "@scanx-sec/history";
 import { AVAILABLE_ANALYZERS } from "../scan.js";
 import { normalizeRepoUrl, repoRefusal } from "../queue/repo-url.js";
 import { emailDomainAllowed } from "../email.js";

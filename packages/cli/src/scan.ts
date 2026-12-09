@@ -7,23 +7,23 @@ import {
   applySuppressions, shouldFail, isSeverity, SEVERITY_ORDER, defaultAnalyzers,
   type Analyzer, type AnalyzerName, type Severity, type Finding, type SastConfig, type ScanxConfig, type HistoryConfig, type AiConfig, type EmailMode,
   type ScaConfig,
-} from "@scanx/core";
-import { SecretsAnalyzer } from "@scanx/secrets";
-import { ScaAnalyzer } from "@scanx/sca";
-import { SastAnalyzer, isTestFileName } from "@scanx/sast";
-import type { Rule, PatternClause } from "@scanx/rules-engine";
-import type { LanguageId } from "@scanx/parser";
-import { ConsoleReporter, JsonReporter, SarifReporter, type ScanReport } from "@scanx/reporters";
+} from "@scanx-sec/core";
+import { SecretsAnalyzer } from "@scanx-sec/secrets";
+import { ScaAnalyzer } from "@scanx-sec/sca";
+import { SastAnalyzer, isTestFileName } from "@scanx-sec/sast";
+import type { Rule, PatternClause } from "@scanx-sec/rules-engine";
+import type { LanguageId } from "@scanx-sec/parser";
+import { ConsoleReporter, JsonReporter, SarifReporter, type ScanReport } from "@scanx-sec/reporters";
 import { discoverFiles } from "./discover.js";
 import { loadDiscoveredRules } from "./rules-discovery.js";
 import { createTriageTransform, type TransformFindings } from "./ai-triage.js";
 import { afterScan, applyTriage, type ScanIdentity, type TriageOutcome } from "./history-hook.js";
-import { maskUrl, resolveIdentity } from "@scanx/history";
+import { maskUrl, resolveIdentity } from "@scanx-sec/history";
 import { PDF_NEEDS_OUTPUT, PdfWriteError, sourceLineReader, writePdfFile } from "./pdf-output.js";
 import { emailDomainAllowed, emailReport, reportFilename, reportRecipient } from "./email.js";
 import { basename } from "node:path";
-import { renderPdf } from "@scanx/reporters";
-import type { PdfStatus } from "@scanx/reporters";
+import { renderPdf } from "@scanx-sec/reporters";
+import type { PdfStatus } from "@scanx-sec/reporters";
 
 export { discoverFiles };
 

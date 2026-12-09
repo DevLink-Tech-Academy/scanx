@@ -7,22 +7,22 @@ export default defineConfig({
   resolve: {
     // Workspace package.json "main"/"exports" point at each package's `dist/`
     // (see packages/*/package.json) so a plain `node` process — the built CLI,
-    // an npm-installed consumer — can resolve "@scanx/*" without a TS loader
+    // an npm-installed consumer — can resolve "@scanx-sec/*" without a TS loader
     // (Item A). Tests must exercise live source, not a build that may be stale
-    // relative to the working tree, so every bare "@scanx/*" (and the cli
+    // relative to the working tree, so every bare "@scanx-sec/*" (and the cli
     // package's own name, "scanx") specifier is aliased straight back to its
     // package's `src` entry point here, overriding the published dist-pointing
     // fields for this workspace's own test run only.
     alias: {
-      "@scanx/core": src("./packages/core/src/index.ts"),
-      "@scanx/parser": src("./packages/parser/src/index.ts"),
-      "@scanx/reporters": src("./packages/reporters/src/index.ts"),
-      "@scanx/rules-engine": src("./packages/rules-engine/src/index.ts"),
-      "@scanx/sast": src("./packages/sast/src/index.ts"),
-      "@scanx/secrets": src("./packages/secrets/src/index.ts"),
-      "@scanx/sca": src("./packages/sca/src/index.ts"),
-      "@scanx/ai": src("./packages/ai/src/index.ts"),
-      "@scanx/history": src("./packages/history/src/index.ts"),
+      "@scanx-sec/core": src("./packages/core/src/index.ts"),
+      "@scanx-sec/parser": src("./packages/parser/src/index.ts"),
+      "@scanx-sec/reporters": src("./packages/reporters/src/index.ts"),
+      "@scanx-sec/rules-engine": src("./packages/rules-engine/src/index.ts"),
+      "@scanx-sec/sast": src("./packages/sast/src/index.ts"),
+      "@scanx-sec/secrets": src("./packages/secrets/src/index.ts"),
+      "@scanx-sec/sca": src("./packages/sca/src/index.ts"),
+      "@scanx-sec/ai": src("./packages/ai/src/index.ts"),
+      "@scanx-sec/history": src("./packages/history/src/index.ts"),
       "scanx": src("./packages/cli/src/scan.ts"),
     },
   },

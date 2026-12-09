@@ -3,8 +3,8 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
-import { loadConfig } from "@scanx/core";
-import { readZip, parseLockfile, matchAdvisories, ScaAnalyzer, type AdvisoryDb, type OsvAdvisory } from "@scanx/sca";
+import { loadConfig } from "@scanx-sec/core";
+import { readZip, parseLockfile, matchAdvisories, ScaAnalyzer, type AdvisoryDb, type OsvAdvisory } from "@scanx-sec/sca";
 
 /** A stored-entry zip whose end records use the zip64 form (count / offset sentinels). */
 function zip64(entries: string[]): Buffer {

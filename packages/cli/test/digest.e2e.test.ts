@@ -4,9 +4,9 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SMTPServer } from "smtp-server";
-import type { Finding } from "@scanx/core";
-import type { ScanReport } from "@scanx/reporters";
-import { closeDb, migrate, openDb, recordScan, type Db } from "@scanx/history";
+import type { Finding } from "@scanx-sec/core";
+import type { ScanReport } from "@scanx-sec/reporters";
+import { closeDb, migrate, openDb, recordScan, type Db } from "@scanx-sec/history";
 import { buildDigests, parseSince } from "../src/digest.js";
 import { runDigestCli } from "../src/commands/digest.js";
 

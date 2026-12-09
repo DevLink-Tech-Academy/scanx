@@ -3,7 +3,7 @@ import { createServer, type AddressInfo, type Server, type Socket } from "node:n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runScan } from "scanx";
+import { runScan } from "@scanx-sec/cli";
 
 /**
  * A history database that accepts TCP connections and never answers: each
