@@ -53,8 +53,9 @@ network. Each scan is also recorded in a small built-in database under
 `~/.scanx/history`, so `scanx history list` and `scanx history diff latest`
 work straight away (see [Scan history](#scan-history)).
 
-To type `scanx` instead of the long path, use `npx scanx` from inside the
-clone, or add a shell alias for `node /path/to/scanx/packages/cli/dist/main.js`.
+When running from source, add a shell alias for
+`node /path/to/scanx/packages/cli/dist/main.js` to type `scanx` instead of the
+long path.
 
 ## Documentation
 
@@ -265,7 +266,7 @@ JSON output). With no main-branch scan yet it passes with a warning.
 
 ```yaml
 # GitHub Actions
-- run: npx scanx scan --fail-on-new --require-history --branch "$GITHUB_HEAD_REF"
+- run: npx @scanx-sec/cli scan --fail-on-new --require-history --branch "$GITHUB_HEAD_REF"
   env:
     SCANX_DB_URL: ${{ secrets.SCANX_DB_URL }}
 ```

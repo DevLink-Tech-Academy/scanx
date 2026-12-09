@@ -43,8 +43,8 @@ npm install
 npm run build
 ```
 
-The CLI is now at `packages/cli/dist/main.js`. The rest of this guide writes
-`scanx` for short. To get that, pick one:
+The CLI is then at `packages/cli/dist/main.js`. The rest of this guide writes
+`scanx` for short. When running from source, get that with one of:
 
 ```sh
 # Linux / macOS: an alias in your shell profile
@@ -254,7 +254,7 @@ go to standard error, so piping the report is safe); PDF always needs
 
 ## 9. Run in CI
 
-The simplest gate builds scanx in the job and scans the checked-out code.
+The simplest gate runs scanx from npm on the checked-out code.
 For GitHub Actions:
 
 ```yaml
@@ -266,28 +266,24 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
-      - name: Build scanx
-        run: |
-          git clone --depth 1 https://github.com/DevLink-Tech-Academy/scanx.git "$RUNNER_TEMP/scanx"
-          cd "$RUNNER_TEMP/scanx" && npm ci && npm run build
       - name: Scan
         env:
           SCANX_HISTORY: "off"   # a CI runner is thrown away: nothing to keep history in
-        run: node "$RUNNER_TEMP/scanx/packages/cli/dist/main.js" scan . --strict --format sarif --output scanx.sarif
+        run: npx --yes @scanx-sec/cli@0.1.0 scan . --strict --format sarif --output scanx.sarif
       - name: Keep the report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: scanx-report
           path: scanx.sarif
 ```
 
-The job fails when the scan exits non-zero. Pin the clone to a tag or commit
-once you depend on it.
+The job fails when the scan exits non-zero. The version is pinned so a new
+release cannot change your results unannounced; raise it when you choose to.
 
 Tips:
 

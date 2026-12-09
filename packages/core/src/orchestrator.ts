@@ -30,6 +30,26 @@ const SKIP_WARNING: Partial<Record<SkipReason, (file: string) => string>> = {
 };
 
 /**
+ * File types that are binary by design (compiled output, archives, images,
+ * fonts, media). Skipping one is expected, so it is counted in `filesSkipped`
+ * but not listed as a warning; a binary file of any other type still is.
+ */
+const EXPECTED_BINARY = new Set([
+  "class", "jar", "war", "ear", "dll", "exe", "pdb", "so", "dylib", "o", "a", "lib", "pyc", "pyo", "wasm", "node",
+  "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar",
+  "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "avif", "tif", "tiff", "psd",
+  "woff", "woff2", "ttf", "otf", "eot",
+  "mp3", "mp4", "mov", "avi", "webm", "wav", "ogg", "flac",
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+]);
+
+/** True when a binary skip of `file` is expected from its extension alone. */
+export function isExpectedBinary(file: string): boolean {
+  const m = /.([A-Za-z0-9]+)$/.exec(file);
+  return !!m && EXPECTED_BINARY.has(m[1].toLowerCase());
+}
+
+/**
  * The skip reason of a per-file skip warning this orchestrator wrote
  * (`[<analyzer>] skipped binary file <path>` …), or null for any other
  * warning — so a log can count them instead of listing every file.
@@ -67,7 +87,7 @@ export async function runAnalyzers(
           if (skips.has(file)) return; // dedupe per file
           skips.set(file, reason);
           const text = SKIP_WARNING[reason];
-          if (text) warnings.push(`[${a.name}] ${text(file)}`);
+          if (text && !(reason === "binary" && isExpectedBinary(file))) warnings.push(`[${a.name}] ${text(file)}`);
         },
         reportMetric: (name, value) => metrics.set(name, (metrics.get(name) ?? 0) + value),
       }),

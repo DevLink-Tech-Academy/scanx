@@ -299,7 +299,9 @@ export const javaSupport: LanguageSupport = {
   // FP tuning R3 / R4c. Verified: ternary_expression[condition, consequence, alternative],
   // binary_expression[left, operator, right], instanceof_expression.
   nonValuePositions: {
-    fields: [{ types: ["ternary_expression"], field: "condition" }],
+    // A switch EXPRESSION's scrutinee only selects an arm: `switch (range) { case "1h" -> "1 hour"; ... }`
+    // yields what the arms yield, never the scrutinee. Verified: switch_expression[condition].
+    fields: [{ types: ["ternary_expression"], field: "condition" }, { types: ["switch_expression"], field: "condition" }],
     operators: [
       { types: ["binary_expression"], operatorField: "operator", operators: ["==", "!=", "<", ">", "<=", ">=", "&&", "||"] },
       { types: ["instanceof_expression"] },

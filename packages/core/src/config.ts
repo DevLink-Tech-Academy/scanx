@@ -374,6 +374,12 @@ export const DEFAULT_EXCLUDES: readonly string[] = Object.freeze([
   "**/node_modules/**", "**/.git/**", "**/dist/**", "**/build/**",
   "**/out/**", "**/vendor/**", "**/.next/**", "**/coverage/**",
   "**/*.min.js", "**/*.map",
+  // Build output of other toolchains. Kept to the generated sub-folders, so a
+  // source directory that merely happens to be called `target` or `obj` is
+  // still scanned.
+  "**/target/classes/**", "**/target/test-classes/**", "**/target/generated-sources/**",
+  "**/.gradle/**", "**/__pycache__/**", "**/.venv/**",
+  "**/bin/Debug/**", "**/bin/Release/**", "**/obj/Debug/**", "**/obj/Release/**",
 ]);
 
 const DEFAULT_ANALYZERS: readonly AnalyzerName[] = Object.freeze<AnalyzerName[]>([

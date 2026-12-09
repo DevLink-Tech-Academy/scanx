@@ -75,6 +75,10 @@ describe("loadConfig", () => {
     expect(c.analyzers).not.toContain("poison-analyzer");
     expect(c.exclude).not.toContain("poison/**");
     expect(() => (DEFAULT_EXCLUDES as string[]).push("nope")).toThrow();
+    // Generated sub-folders only: a source directory named target or obj is still scanned.
+    expect(DEFAULT_EXCLUDES).toEqual(expect.arrayContaining(["**/target/classes/**", "**/.gradle/**", "**/__pycache__/**", "**/obj/Debug/**"]));
+    expect(DEFAULT_EXCLUDES).not.toContain("**/target/**");
+    expect(DEFAULT_EXCLUDES).not.toContain("**/obj/**");
   });
   it("returns fresh arrays when scanx.yaml is present too", () => {
     const dir = mkdtempSync(join(tmpdir(), "scanx-"));

@@ -19,7 +19,7 @@ const skipper: Analyzer = {
   run: async (_t, ctx) => {
     ctx.reportSkip("big.js", "too-large");
     ctx.reportSkip("big.js", "too-large"); // duplicate: must not double count
-    ctx.reportSkip("img.png", "binary");
+    ctx.reportSkip("blob.dat", "binary");
     ctx.reportSkip("docs/x.md", "ignored-path");
     ctx.reportSkip("gone.ts", "unreadable");
     return [];
@@ -55,14 +55,24 @@ describe("runAnalyzers", () => {
     expect(skipNoticeReason("[sast] java grammar failed to load (x) — 1 file(s) not analyzed")).toBeNull();
     expect(skipNoticeReason("skipped binary file x")).toBeNull(); // not an analyzer's
   });
+  it("counts a binary skip of a well-known binary type without warning about it", async () => {
+    const cfg = loadConfig(mkdtempSync(join(tmpdir(), "scanx-")));
+    const bin: Analyzer = { name: "secrets", run: async (_t, ctx) => {
+      for (const file of ["logo.PNG", "target/App.class", "lib/x.jar", "odd.dat"]) ctx.reportSkip(file, "binary");
+      return [];
+    } };
+    const r = await runAnalyzers([bin], { rootDir: ".", files: [] }, cfg);
+    expect(r.summary.filesSkipped).toBe(4);
+    expect(r.summary.warnings).toEqual(["[secrets] skipped binary file odd.dat"]);
+  });
   it("aggregates skip reports into skipped/errored counters, deduped per file", async () => {
     const cfg = loadConfig(mkdtempSync(join(tmpdir(), "scanx-")));
     const r = await runAnalyzers([skipper], { rootDir: ".", files: ["a.ts"] }, cfg);
-    expect(r.summary.filesSkipped).toBe(3); // big.js, img.png, docs/x.md
+    expect(r.summary.filesSkipped).toBe(3); // big.js, blob.dat, docs/x.md
     expect(r.summary.filesErrored).toBe(1); // gone.ts
     expect(r.summary.warnings).toContain("[sast] skipped large file big.js");
     expect(r.summary.warnings).toContain("[sast] could not read gone.ts");
-    expect(r.summary.warnings).toContain("[sast] skipped binary file img.png");
+    expect(r.summary.warnings).toContain("[sast] skipped binary file blob.dat");
     expect(r.summary.warnings.some((w) => w.includes("docs/x.md"))).toBe(false);
   });
 });
