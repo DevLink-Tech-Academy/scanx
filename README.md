@@ -13,6 +13,10 @@ It finds:
 - **Vulnerable dependencies (SCA)**: lockfiles matched offline against the OSV
   advisory database.
 
+![scanx reporting a SQL injection, a command injection and a hard-coded secret in a small Express app](docs/assets/scan-demo.svg)
+
+If scanx is useful to you, a star on GitHub helps other people find it.
+
 scanx never executes the code it scans. A plain scan makes no network calls;
 the network is used only by features you turn on: `scanx sca update`
 (advisory download), `--ai` triage, `--email`, and scan history when its

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1019 503" width="1019" height="503" role="img" aria-label="Terminal output of scanx scanning a small Express app: it reports a SQL injection, a command injection and a hard-coded secret, each with file, line, data-flow trace and a suggested fix.">
+<rect width="1019" height="503" rx="8" fill="#0d1117"/>
+<rect width="1019" height="34" rx="8" fill="#161b22"/><rect y="26" width="1019" height="8" fill="#161b22"/>
+<circle cx="20" cy="17" r="6" fill="#ff5f56"/><circle cx="40" cy="17" r="6" fill="#ffbd2e"/><circle cx="60" cy="17" r="6" fill="#27c93f"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="13" fill="#c9d1d9" xml:space="preserve">
+<text x="18" y="52"><tspan fill="#8b949e">$</tspan><tspan > scanx scan .</tspan></text>
+<text x="18" y="71"><tspan fill="#ff7b72">CRITICAL</tspan><tspan > src/server.js:9  </tspan><tspan fill="#f0f6fc" font-weight="bold">js.sql-injection</tspan></text>
+<text x="18" y="90"><tspan >         User-controlled data reaches a SQL query sink (CWE-89)</tspan></text>
+<text x="18" y="109"><tspan >         fix: Use parameterized queries.</tspan></text>
+<text x="18" y="128"><tspan >           src/server.js:9  req.query.customer</tspan><tspan fill="#8b949e">  · source</tspan></text>
+<text x="18" y="147"><tspan >           src/server.js:9  db.query("SELECT * FROM orders WHERE customer = '" + req.query.customer + "'")</tspan><tspan fill="#8b949e">  · sink</tspan></text>
+<text x="18" y="166"></text>
+<text x="18" y="185"><tspan fill="#ff7b72">CRITICAL</tspan><tspan > src/server.js:14  </tspan><tspan fill="#f0f6fc" font-weight="bold">js.cmd-injection</tspan></text>
+<text x="18" y="204"><tspan >         User-controlled data reaches child-process execution (CWE-78)</tspan></text>
+<text x="18" y="223"><tspan >         fix: Use execFile with an argument array instead of exec with a string.</tspan></text>
+<text x="18" y="242"><tspan >           src/server.js:14  req.query.folder</tspan><tspan fill="#8b949e">  · source</tspan></text>
+<text x="18" y="261"><tspan >           src/server.js:14  exec("zip -r /tmp/export.zip " + req.query.folder, () =&gt; res.download("/tmp/export.zip"))</tspan><tspan fill="#8b949e">  · sink</tspan></text>
+<text x="18" y="280"></text>
+<text x="18" y="299"><tspan fill="#ff7b72">HIGH    </tspan><tspan > src/server.js:6  </tspan><tspan fill="#f0f6fc" font-weight="bold">secrets-high-entropy</tspan></text>
+<text x="18" y="318"><tspan >         High-entropy value assigned to credential-like identifier 'STRIPE_WEBHOOK_SECRET' (CWE-798)</tspan></text>
+<text x="18" y="337"><tspan >         fix: If this is a real credential, remove and rotate it; load secrets from the environment.</tspan></text>
+<text x="18" y="356"></text>
+<text x="18" y="375"><tspan fill="#ff7b72">HIGH    </tspan><tspan > src/server.js:6  </tspan><tspan fill="#f0f6fc" font-weight="bold">js.hardcoded-credential</tspan></text>
+<text x="18" y="394"><tspan >         Credential or secret is hard-coded in source (CWE-798)</tspan></text>
+<text x="18" y="413"><tspan >         fix: Load credentials from a secret manager or the environment; rotate the exposed value.</tspan></text>
+<text x="18" y="432"></text>
+<text x="18" y="451"><tspan fill="#8b949e">scanned 1 files in 314ms (skipped: 0, errored: 0, deduped: 0, baselined: 0, suppressed: 0, disabled: 0)</tspan></text>
+<text x="18" y="470"><tspan fill="#ff7b72">scanx: FAILED — 4 finding(s), threshold high</tspan></text>
+</g>
+</svg>
