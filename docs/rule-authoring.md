@@ -88,9 +88,12 @@ carries no payload. Rule options:
     `valueOf` of a type the project declares as an enum, and throws on failure;
   - `pattern`: `t.matches(RE)` with a literal (or `static final` string constant)
     CLOSED pattern: character classes and literals of identifier characters, `\d`,
-    `\w`, groups and quantifiers — never `.`, a negated class, `\s` / `\S` / `\W`, a
-    quote, a space, `/` or `:`. It vets an identifier (SQL, a command), never a URL
-    or a path: java.ssrf, open-redirect and path-traversal do not accept it;
+    `\w`, groups and quantifiers — never `.`, a negated class, `\S` / `\W`, a
+    quote, `/` or `:`. White space (`\s`, a space) is accepted only in a pattern of
+    fixed words, where every other free choice is a digit
+    (`\d{1,4}\s*(hours?|days?)`): beside a class of letters or `\w` it would let the
+    text spell SQL of its own (`1 or 1`). It vets an identifier (SQL, a command),
+    never a URL or a path: java.ssrf, open-redirect and path-traversal do not accept it;
   - `egress`: an outbound target's host vetted by a private-address check
     (`isSiteLocalAddress()`, ... — directly, or through a value a function performing
     one produced) in the condition of an `if` whose failure branch throws
@@ -105,6 +108,14 @@ carries no payload. Rule options:
   throws or returns after an allow-list or pattern check guards the code after it. A
   name-only check (`validateNotBlank(t)`) is not a guard. A guard whose result is used
   (`URI target = guard.requireFetchable(url)`) returns only what it vetted.
+
+  A helper that RETURNS what it checked instead of throwing is clean through its
+  result, for a rule that accepts the kind of check: `if (ALLOWED.contains(col))
+  return col; return "name";`, the same with the failure branch first
+  (`if (!key.matches("[a-z_]+")) return "id"; return key;`), in this file or another.
+  The check must be on the bare local or parameter the return reads, and the name
+  must not occur again between the check and the return. Called as a statement such
+  a helper vets nothing: it does not throw.
 
 Constraints may also test a capture's declared type: `type-matches: REGEX` (the type
 of a variable, parameter, field or `this`'s class; the capture's text when the type

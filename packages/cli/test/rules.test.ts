@@ -58,7 +58,7 @@ const PACKS: { name: string; dir: string; ids: string[]; fixtures: number }[] = 
     "js.xpath-injection", "js.xss-dom", "js.xss-response", "js.xxe-enabled",
     "js.zip-slip",
   ] },
-  { name: "java", dir: JAVA_PACK_DIR, fixtures: 82, ids: [
+  { name: "java", dir: JAVA_PACK_DIR, fixtures: 83, ids: [
     "java.autoescape-disabled", "java.cert-validation-disabled", "java.cleartext-http", "java.clickjacking-disabled",
     "java.cmd-injection", "java.code-injection", "java.connection-string-injection", "java.cors-permissive",
     "java.cors-reflection", "java.csrf-disabled", "java.csrf-missing", "java.debug-enabled",

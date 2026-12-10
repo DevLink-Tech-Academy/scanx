@@ -735,6 +735,8 @@ export function propagateUnit(
    * Only consulted once a leaf or source is already a hit; the ancestor walk runs
    * over the index's parent array, each verdict computed once per file.
    */
+  /** The kinds a RETURN condition carries: a callee of another file may return only what it checked. */
+  const retKinds = ct.guardKinds.size > 0 ? { kinds: [...ct.guardKinds] } : {};
   const pathCarries = (n: TsNode, expr: TsNode, inclusive: boolean, out: CallCond[]): boolean => {
     if (!nvp && !calls && guardedExprs.size === 0) return true;
     const e = ix.pos.get(expr.id);
@@ -759,9 +761,13 @@ export function propagateUnit(
         if (lookupClean && a.site.lookup) {
           const v = calls!.lookupVerdict(a.site, a.index);
           if (v === "clean") return false;
-          if (v === "open") { out.push({ kind: "ret", file, ref: callRef(calls!, a.site, a.index, true), lookup: true }); continue; }
+          if (v === "open") { out.push({ kind: "ret", file, ref: callRef(calls!, a.site, a.index, true), lookup: true, ...retKinds }); continue; }
         }
         if (calls!.argClean(q, lookupClean)) return false;
+        // A callee that hands the argument back only after checking it (`if (ALLOWED.contains(p))
+        // return p;`): clean for a rule that accepts every kind of check on the way.
+        const checked = calls!.resultGuard(q, lookupClean);
+        if (checked !== null && [...checked].every((k) => ct.guardKinds.has(k))) return false;
         // A guard whose result is used (`URI target = guard.requireFetchable(url)`) returns
         // only what it vetted: the call throws for anything else (R5 / G1).
         if (ct.guardNames.has(a.site.name)) return false;
@@ -769,7 +775,7 @@ export function propagateUnit(
         if (!conditional) continue;
         const local = calls!.isLocal(a.site);
         const open = !local && resolvable(a.site);
-        if ((local && calls!.argConditional(q, lookupClean)) || open) out.push({ kind: "ret", file, ref: callRef(calls!, a.site, a.index), ...(lookupClean ? { lookup: true as const } : {}) });
+        if ((local && calls!.argConditional(q, lookupClean)) || open) out.push({ kind: "ret", file, ref: callRef(calls!, a.site, a.index), ...(lookupClean ? { lookup: true as const } : {}), ...retKinds });
         if (ct.guardKinds.size > 0 && (open || calls!.hasVia(a.site, a.index)))
           out.push({ kind: "guard", file, ref: callRef(calls!, a.site, a.index), kinds: [...ct.guardKinds] });
       }

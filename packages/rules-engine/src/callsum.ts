@@ -68,7 +68,7 @@ export interface CallCond {
   ref: CallRef;
   /** ret: the rule treats lookups as clean (use `retLookup`). */
   lookup?: true;
-  /** guard: the guard kinds the rule accepts. */
+  /** guard: the guard kinds the rule accepts; ret: the same, for a callee that returns only what it checked. */
   kinds?: GuardKind[];
 }
 
@@ -92,6 +92,13 @@ export interface CallableFact {
    * when its `ret` bit is clear and every one of its entries here is cut.
    */
   retVia?: { param: number; via: CallRef }[];
+  /**
+   * Parameters that reach a returned value THROUGH A CHECK: some return hands back a value
+   * the function just checked against a constant allow-list or a closed pattern
+   * (`if (ALLOWED.contains(p)) return p;`). Such a call's result is clean for a rule
+   * that accepts every one of `kinds`; for any other rule the parameter reaches it.
+   */
+  retGuards?: { param: number; kinds: GuardKind[] }[];
   /** Guarded parameters and the kinds of guard; with `enumType`, only if every project type of that name is an enum. */
   guards?: { param: number; kinds: GuardKind[]; enumType?: string }[];
   /**
@@ -298,6 +305,8 @@ interface Unit {
   ret: number;
   retLookup: number;
   retVia: { param: number; via: CallRef }[];
+  /** Parameters reaching a returned value through a check of that value, and the kinds of check. */
+  retGuards: Map<number, Set<GuardKind>>;
   guards: Map<number, Set<GuardKind>>;
   enumGuards: { param: number; type: string }[];
   via: { param: number; via: CallRef; kinds?: GuardKind[] }[];
@@ -318,6 +327,12 @@ export interface FileCallInfo {
   argClean(argPos: number, lookupClean: boolean): boolean;
   /** The argument reaches its local callee's result only through calls of other files. */
   argConditional(argPos: number, lookupClean: boolean): boolean;
+  /**
+   * The argument reaches its (locally resolved) call's result only as a value the callee
+   * checked before returning it: the kinds of check, every one of which a rule must accept
+   * for the result to be clean. Null: no such callee (the other verdicts stand).
+   */
+  resultGuard(argPos: number, lookupClean: boolean): ReadonlySet<GuardKind> | null;
   /**
    * For a lookup call (`taint.lookups: clean`): "clean" (a library / unknown receiver, or a
    * local callee that drops the argument), "open" (a project type: decided across files),
@@ -365,17 +380,26 @@ export function fileCallInfo(ix: NodeIndex, lang: LanguageId, opts: CallSummaryO
 /**
  * Whether a regular expression (its source text) admits only identifier-like text:
  * character classes and literals of `safe` characters, `\d` / `\w`, groups, alternation
- * and quantifiers — never `.`, a negated class, `\s` / `\S` / `\W`, or an unsafe character
- * (a quote, a space, `;`, `/`, `:`). An unparseable pattern is open.
+ * and quantifiers — never `.`, a negated class, `\S` / `\W`, or an unsafe character
+ * (a quote, `;`, `/`, `:`). White space (`\s`, a space) is admitted only in a pattern
+ * of FIXED WORDS: every other free choice is a digit (`\d`, `[0-9]`), every letter one the
+ * pattern spells out (`\d{1,4}\s*(hours?|days?)`). With a class of letters or `\w` beside
+ * it, white space would let the text spell words of its own (`1 OR 1`). An unparseable
+ * pattern is open.
  */
 export function closedPattern(re: string, safe: RegExp): boolean {
   if (re.length === 0) return false;
   const META = "()|?*+^$";
   let i = 0;
+  /** White space is admitted somewhere; some class (or `\w`) admits more than digits. */
+  let space = false;
+  let free = false;
   const escape = (j: number): boolean => {
     const n = re[j];
     if (n === undefined) return false;
-    if (n === "d" || n === "w") return true;
+    if (n === "d") return true;
+    if (n === "w") { free = true; return true; }
+    if (n === "s") { space = true; return true; }
     if (/[A-Za-z0-9]/.test(n)) return false; // \s \S \W \D \b \p ... admit other text or are not literals
     return safe.test(n);
   };
@@ -395,9 +419,12 @@ export function closedPattern(re: string, safe: RegExp): boolean {
         if (re[j + 1] === "-" && to !== undefined && to !== "]") {
           const ok = (/[0-9]/.test(d) && /[0-9]/.test(to)) || (/[a-z]/.test(d) && /[a-z]/.test(to)) || (/[A-Z]/.test(d) && /[A-Z]/.test(to));
           if (!ok || d > to) return false;
+          if (!/[0-9]/.test(d)) free = true;
           j += 2; any = true; continue;
         }
+        if (d === " ") { space = true; any = true; continue; }
         if (!safe.test(d)) return false;
+        if (!/[0-9]/.test(d)) free = true;
         any = true;
       }
       if (j >= re.length || !any) return false;
@@ -411,10 +438,11 @@ export function closedPattern(re: string, safe: RegExp): boolean {
       continue;
     }
     if (META.includes(c)) { i++; continue; }
+    if (c === " ") { space = true; i++; continue; }
     if (!safe.test(c)) return false;
     i++;
   }
-  return true;
+  return !(space && free);
 }
 
 function buildInfo(
@@ -457,7 +485,7 @@ function buildInfo(
     units.push({
       pos: p, node, names, arity: unitArity(node, lang), ...(className ? { className } : {}),
       body: node.childForFieldName(spec.bodyField), overridable: spec.overridable(node), params,
-      ret: ALL, retLookup: ALL, retVia: [], guards: new Map(), enumGuards: [], via: [], egress: false, events: null,
+      ret: ALL, retLookup: ALL, retVia: [], retGuards: new Map(), guards: new Map(), enumGuards: [], via: [], egress: false, events: null,
     });
   }
   const unitNameSet = new Set(units.flatMap((u) => u.names));
@@ -665,8 +693,20 @@ function buildInfo(
     return site.cands.every((k) => {
       const u = units[k]!;
       const pi = paramFor(u, index);
-      return pi < MAX_PARAMS && ((lookupClean ? u.retLookup : u.ret) & bit(pi)) === 0 && !u.retVia.some((v) => v.param === pi);
+      return pi < MAX_PARAMS && ((lookupClean ? u.retLookup : u.ret) & bit(pi)) === 0 && !u.retVia.some((v) => v.param === pi) && !u.retGuards.has(pi);
     });
+  });
+  /** Clean but for returns of a checked value: the kinds of check (see FileCallInfo.resultGuard). */
+  const resultGuardFor = (site: CallSite, index: number, lookupClean: boolean): ReadonlySet<GuardKind> | null => memo(`r${site.pos}:${index}:${lookupClean ? 1 : 0}`, () => {
+    if (site.cands.length === 0) return null;
+    const kinds = new Set<GuardKind>();
+    for (const k of site.cands) {
+      const u = units[k]!;
+      const pi = paramFor(u, index);
+      if (pi >= MAX_PARAMS || ((lookupClean ? u.retLookup : u.ret) & bit(pi)) !== 0 || u.retVia.some((v) => v.param === pi)) return null;
+      for (const g of u.retGuards.get(pi) ?? []) kinds.add(g);
+    }
+    return kinds.size > 0 ? kinds : null;
   });
   /** The argument reaches a LOCAL callee's result only through calls of other files (cut later, perhaps). */
   const condFor = (site: CallSite, index: number, lookupClean: boolean): boolean => memo(`d${site.pos}:${index}:${lookupClean ? 1 : 0}`, () => {
@@ -674,7 +714,7 @@ function buildInfo(
     return site.cands.every((k) => {
       const u = units[k]!;
       const pi = paramFor(u, index);
-      return pi < MAX_PARAMS && ((lookupClean ? u.retLookup : u.ret) & bit(pi)) === 0;
+      return pi < MAX_PARAMS && ((lookupClean ? u.retLookup : u.ret) & bit(pi)) === 0 && !u.retGuards.has(pi);
     }) && site.cands.some((k) => units[k]!.retVia.some((v) => v.param === paramFor(units[k]!, index)));
   });
   // A receiverless call resolves in its own class's hierarchy (overrides included): failing
@@ -785,6 +825,40 @@ function buildInfo(
     list.push({ from, scopeEnd: blockEnd(p), checked });
     ifGuards.set(from, list);
   }
+
+  /**
+   * The checks the name `name` has passed on every way to the return at `p` of the unit at
+   * `unitPos`: the condition of an `if` whose branch holds the return
+   * (`if (ALLOWED.contains(x)) return x;`), or an earlier `if` of an enclosing block whose
+   * failure branch left (`if (!x.matches("[a-z]+")) return "id"; return x;`). The checked
+   * expression is the bare name, and the name does not occur again between the check and
+   * the return: nothing can have changed what it holds.
+   */
+  const returnChecks = (unitPos: number, p: number, name: string): Set<GuardKind> => {
+    const kinds = new Set<GuardKind>();
+    const consider = (checked: readonly { pos: number; kind: GuardKind }[]): void => {
+      for (const c of checked) {
+        const cq = unwrap(c.pos);
+        if (ix.size[cq] !== 1 || !identTypes.has(ix.type[cq]!) || ix.leafText[cq] !== name) continue;
+        let again = false;
+        for (let q = cq + 1; q < p && !again; q++) again = ix.size[q] === 1 && identTypes.has(ix.type[q]!) && ix.leafText[q] === name;
+        if (!again) kinds.add(c.kind);
+      }
+    };
+    const within = (q: number, block: number | undefined): boolean => block !== undefined && q >= block && q < block + ix.size[block]!;
+    for (let q = parent[p]!; q >= 0 && q !== unitPos; q = parent[q]!) {
+      if (!has(spec.ifTypes, q)) continue;
+      const n = ix.nodes[q]!;
+      const cond = posOf(n.childForFieldName(spec.ifFields.condition));
+      if (cond === undefined) continue;
+      const out: { pos: number; kind: GuardKind }[] = [];
+      if (within(p, posOf(n.childForFieldName(spec.ifFields.consequence)))) facts(cond, true, out);
+      else if (within(p, posOf(n.childForFieldName(spec.ifFields.alternative)))) facts(cond, false, out);
+      consider(out);
+    }
+    for (const list of ifGuards.values()) for (const g of list) if (g.from > unitPos && g.from <= p && p < g.scopeEnd) consider(g.checked);
+    return kinds;
+  };
 
   /** `p` sits in a straight-line statement of the body (`spec.straightStatements`), never under a branch. */
   const straight = (p: number, bodyPos: number | undefined): boolean => {
@@ -964,6 +1038,33 @@ function buildInfo(
 
     let ret = 0;
     let retVia: CondDep[] = [];
+    /** Parameters reaching a returned value that was checked first, per kind of check. */
+    const retChecked = new Map<GuardKind, number>();
+    /**
+     * The return at `p` hands back only checked values: every name its value `v` reads that
+     * a parameter reaches is a local the function checked on the way (see returnChecks).
+     * Records what reaches it per kind of check; false: an ordinary return.
+     */
+    const checkedReturn = (p: number, v: number): boolean => {
+      const found: { kind: GuardKind; bits: number }[] = [];
+      const stop = v + ix.size[v]!;
+      for (let q = v; q < stop; q++) {
+        if (ix.size[q] !== 1) continue;
+        const name = keyOf(q);
+        if (name === null) continue;
+        let bits = deps.get(name) ?? 0;
+        for (const c of cdeps.get(name) ?? []) bits |= c.bits;
+        if (!bits) continue;
+        if (name === SELF || !locals.has(name)) return false;
+        const kinds = returnChecks(u.pos, p, name);
+        const kind: GuardKind | null = kinds.has("allowlist") ? "allowlist" : kinds.has("pattern") ? "pattern" : null;
+        if (kind === null) return false;
+        found.push({ kind, bits });
+      }
+      if (found.length === 0) return false;
+      for (const f of found) retChecked.set(f.kind, (retChecked.get(f.kind) ?? 0) | f.bits);
+      return true;
+    };
     const egressBits: number[] = [];
     const egressVars = new Map<string, number>();
     const guards = new Map<number, Set<GuardKind>>();
@@ -1117,7 +1218,7 @@ function buildInfo(
         if (!top) continue;
         if (has(spec.returnTypes, p)) {
           const v = posOf(ix.nodes[p]!.namedChildren[0]);
-          if (v !== undefined) {
+          if (v !== undefined && !checkedReturn(p, v)) {
             const r = split(v);
             if ((ret | r.hard) !== ret) changed = true;
             ret |= r.hard;
@@ -1173,6 +1274,11 @@ function buildInfo(
       });
     }
     if (!withGuards) return;
+    const retGuards = new Map<number, Set<GuardKind>>();
+    for (const [kind, bits] of retChecked) {
+      for (let i = 0; i < MAX_PARAMS; i++) if (bits & bit(i)) { const k = retGuards.get(i) ?? new Set<GuardKind>(); k.add(kind); retGuards.set(i, k); }
+    }
+    u.retGuards = retGuards;
     for (const b of egressBits) guard(b, "egress");
     u.guards = guards;
     u.enumGuards = enumGuards;
@@ -1190,7 +1296,7 @@ function buildInfo(
   const order = [...units].reverse();
   const anyLookup = [...sites.values()].some((s) => s.lookup);
   const rounds = Math.max(1, opts.rounds ?? DEFAULT_SUMMARY_ROUNDS);
-  const sig = (u: Unit) => `${u.ret}:${u.retLookup}:${u.retVia.length}:${u.egress}:${u.via.length}:${u.enumGuards.length}:${[...u.guards].map(([k, v]) => k + [...v].join()).join()}`;
+  const sig = (u: Unit) => `${u.ret}:${u.retLookup}:${[...u.retGuards].map(([k, v]) => k + [...v].join()).join()}:${u.retVia.length}:${u.egress}:${u.via.length}:${u.enumGuards.length}:${[...u.guards].map(([k, v]) => k + [...v].join()).join()}`;
   for (let r = 0; r < rounds; r++) {
     const before = units.map(sig);
     for (const u of order) {
@@ -1229,6 +1335,7 @@ function buildInfo(
     ...(u.arity ? { paramCount: u.arity.paramCount, ...(u.arity.varargs ? { varargs: true } : {}) } : {}),
     ...(u.body ? { ret: u.ret, retLookup: u.retLookup } : {}),
     ...(u.body && u.retVia.length > 0 ? { retVia: u.retVia } : {}),
+    ...(u.body && u.retGuards.size > 0 ? { retGuards: [...u.retGuards].map(([param, kinds]) => ({ param, kinds: [...kinds] })) } : {}),
     ...(u.guards.size > 0 || u.enumGuards.length > 0 ? {
       guards: [
         ...[...u.guards].map(([param, kinds]) => ({ param, kinds: [...kinds] })),
@@ -1247,6 +1354,10 @@ function buildInfo(
     argConditional: (argPos, lookupClean) => {
       const a = argOf.get(argPos);
       return a !== undefined && condFor(a.site, a.index, lookupClean);
+    },
+    resultGuard: (argPos, lookupClean) => {
+      const a = argOf.get(argPos);
+      return a === undefined ? null : resultGuardFor(a.site, a.index, lookupClean);
     },
     lookupVerdict,
     localGuard: guardFor,

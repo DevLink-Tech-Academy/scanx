@@ -8,7 +8,8 @@ import { arityTakes, type CallableFact, type CallCond, type CallRef, type GuardK
  * file's {@link CallableFact}s, once all files have reported.
  *
  *   - a RETURN condition is CUT when the call resolves, exactly, to functions whose
- *     returned value does not depend on that argument;
+ *     returned value does not depend on that argument — or depends on it only through
+ *     returns of a value the function checked first, with kinds the rule accepts;
  *   - an ENUM condition (a request-bound parameter's declared type) is CUT when every
  *     project type of that name is an enumeration: the framework binds a constant;
  *   - a GUARD condition is CUT when the call resolves to functions that each guard
@@ -164,10 +165,12 @@ export function buildCallIndex(facts: Iterable<FileFacts>): CallIndex {
   };
 
   /** Whether argument `index` reaches the result of `c`: its hard bit, or an uncut conditional entry. */
-  const reaches = (c: CallableFact, argIndex: number, lookup: boolean, seen: Set<string>): boolean => {
+  const reaches = (c: CallableFact, argIndex: number, lookup: boolean, kinds: readonly GuardKind[], seen: Set<string>): boolean => {
     const index = paramFor(c, argIndex);
     if (index >= MAX_PARAMS) return true;
     if ((((lookup ? c.retLookup : c.ret) ?? -1) & (1 << index)) !== 0) return true;
+    // A return of a checked value: clean only for a rule accepting every kind of check on the way.
+    if (c.retGuards?.some((g) => g.param === index && !g.kinds.every((k) => kinds.includes(k)))) return true;
     const entries = (c.retVia ?? []).filter((v) => v.param === index);
     if (entries.length === 0) return false;
     const key = `${c.file ?? ""}:${c.startIndex}:${index}`;
@@ -175,14 +178,14 @@ export function buildCallIndex(facts: Iterable<FileFacts>): CallIndex {
     const lang = langOf.get(c.file ?? "");
     if (lang === undefined) return true;
     const next = new Set(seen).add(key);
-    return entries.some((v) => !retCut(v.via, lang, lookup, next));
+    return entries.some((v) => !retCut(v.via, lang, lookup, kinds, next));
   };
-  const retCut = (ref: CallRef, lang: LanguageId, lookup: boolean, seen: Set<string>): boolean => {
+  const retCut = (ref: CallRef, lang: LanguageId, lookup: boolean, kinds: readonly GuardKind[], seen: Set<string>): boolean => {
     const cands = resolve(ref, lang);
     // A stored-data lookup no project body implements (a repository interface, a library
     // store) returns the stored value: cut. One that resolves is judged by its summary.
     if (cands === null) return ref.lookupCall === true;
-    return cands.every((x) => !reaches(x, ref.argIndex, lookup, seen));
+    return cands.every((x) => !reaches(x, ref.argIndex, lookup, kinds, seen));
   };
 
   const memo = new Map<string, boolean>();
@@ -194,7 +197,7 @@ export function buildCallIndex(facts: Iterable<FileFacts>): CallIndex {
     if (c.kind === "enum") {
       out = isEnum(lang, c.ref.name);
     } else if (c.kind === "ret") {
-      out = retCut(c.ref, lang, c.lookup === true, new Set());
+      out = retCut(c.ref, lang, c.lookup === true, c.kinds ?? [], new Set());
     } else {
       out = guards(c.ref, lang, c.kinds ?? [], new Set());
     }

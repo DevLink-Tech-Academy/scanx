@@ -339,6 +339,93 @@ describe("guards (FP tuning R5)", () => {
   });
 });
 
+describe("helpers that return only what they checked", () => {
+  const HELPERS = [
+    "class Clean {",
+    "  private static final java.util.Set<String> COLS = java.util.Set.of(\"name\", \"created_at\");",
+    "  private static final java.util.Map<String, String> INTERVALS = java.util.Map.of(\"1h\", \"1 hour\");",
+    "  private String late = \"\";",
+    "  static String column(String col) {",
+    "    if (COLS.contains(col)) return col;",
+    "    return \"name\";",
+    "  }",
+    "  static String columnOrDefault(String col) {",
+    "    if (!COLS.contains(col)) return \"name\";",
+    "    return col;",
+    "  }",
+    "  static String ident(String raw) {",
+    "    String key = raw.trim().toLowerCase();",
+    "    if (key.matches(\"[a-z_]{1,30}\")) return key;",
+    "    return \"id\";",
+    "  }",
+    "  static String interval(String raw) {",
+    "    String key = raw.trim().toLowerCase();",
+    "    String safe = INTERVALS.get(key);",
+    "    if (safe != null) return safe;",
+    "    if (key.matches(\"^\\\\d{1,4}\\\\s*(hours?|days?|minutes?)$\")) return key;",
+    "    return \"24 hours\";",
+    "  }",
+    "  static String anything(String raw) {",
+    "    if (raw.matches(\".*name.*\")) return raw;",
+    "    return \"name\";",
+    "  }",
+    "  static String words(String raw) {",
+    "    if (raw.matches(\"[a-z\\\\s]+\")) return raw;",
+    "    return \"name\";",
+    "  }",
+    "  static String changed(String col, String extra) {",
+    "    if (COLS.contains(col)) { col = col + extra; return col; }",
+    "    return \"name\";",
+    "  }",
+    "  static String other(String col, String extra) {",
+    "    if (COLS.contains(col)) return extra;",
+    "    return \"name\";",
+    "  }",
+    "  static String either(String col) {",
+    "    if (col.isEmpty() || COLS.contains(col)) return col;",
+    "    return \"name\";",
+    "  }",
+    "}",
+  ].join("\n");
+  const call = (name: string, flag: boolean, args = "t") => [
+    "  void " + name + "(HttpServletRequest request, Statement stmt) {",
+    "    String t = request.getParameter(\"t\");",
+    "    stmt.execute(\"SELECT * FROM x ORDER BY \" + Clean." + name + "(" + args + "));" + (flag ? " // flag" : ""),
+    "  }",
+  ];
+  const CALLER = [
+    "class Ctl {",
+    ...call("column", false), ...call("columnOrDefault", false), ...call("ident", false), ...call("interval", false),
+    ...call("anything", true), ...call("words", true), ...call("changed", true, "t, t"), ...call("other", true, "\"name\", t"), ...call("either", true),
+    "  void statement(HttpServletRequest request, Statement stmt) {",
+    "    String t = request.getParameter(\"t\");",
+    "    Clean.column(t);",
+    "    stmt.execute(\"SELECT * FROM x ORDER BY \" + t); // flag",
+    "  }",
+    "}",
+  ].join("\n");
+  const both = sqlRule({ guards: ["allowlist", "pattern"] });
+
+  it("a value returned under its own allow-list or closed-pattern check is clean; any other return is not", async () => {
+    expect(await scan({ "Ctl.java": CALLER, "Clean.java": HELPERS }, [both])).toEqual(flagged("Ctl.java", CALLER));
+  });
+  it("the same holds for helpers of the calling class", async () => {
+    const src = (HELPERS.replace(/\n}$/, "\n") + CALLER.replace("class Ctl {\n", "")).replace(/Clean\.(\w+)\(/g, "$1(");
+    expect(await scan({ "Clean.java": src }, [both])).toEqual(flagged("Clean.java", src));
+  });
+  it("a rule clears only the kinds of check it accepts", async () => {
+    const lines = CALLER.split("\n");
+    const line = (name: string) => "Ctl.java:" + (lines.findIndex((l) => l.includes("Clean." + name + "(")) + 1);
+    const allowOnly = await scan({ "Ctl.java": CALLER, "Clean.java": HELPERS }, [sqlRule()]);
+    expect(allowOnly).toEqual([...flagged("Ctl.java", CALLER), line("ident"), line("interval")].sort());
+    const none = await scan({ "Ctl.java": CALLER, "Clean.java": HELPERS }, [sqlRule({ guards: [] })]);
+    expect(none).toEqual([...flagged("Ctl.java", CALLER), line("ident"), line("interval"), line("column"), line("columnOrDefault")].sort());
+  });
+  it("without the helper's file every call stays conservative", async () => {
+    expect((await scan({ "Ctl.java": CALLER }, [both])).length).toBe(10);
+  });
+});
+
 describe("egress guards (FP tuning G1)", () => {
   const ssrf: Rule = {
     id: "t.ssrf", severity: "high", languages: ["java"], message: "m",
