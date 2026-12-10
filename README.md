@@ -24,18 +24,8 @@ PostgreSQL database is on another host.
 
 ## Quick start
 
-Node `>=20` is required.
-
-```sh
-# scan the current project without installing anything
-npx @scanx-sec/cli scan .
-
-# or install the `scanx` command
-npm install -g @scanx-sec/cli
-scanx scan /path/to/your/project
-```
-
-To run from source instead (git is also needed):
+Node `>=20` and git are required. scanx is not on the npm registry yet, so
+install it from source:
 
 ```sh
 git clone https://github.com/DevLink-Tech-Academy/scanx.git
@@ -53,9 +43,10 @@ network. Each scan is also recorded in a small built-in database under
 `~/.scanx/history`, so `scanx history list` and `scanx history diff latest`
 work straight away (see [Scan history](#scan-history)).
 
-When running from source, add a shell alias for
-`node /path/to/scanx/packages/cli/dist/main.js` to type `scanx` instead of the
-long path.
+To type `scanx` instead of the long path, run `npm link` once in
+`packages/cli`, or add a shell alias for
+`node /path/to/scanx/packages/cli/dist/main.js`. The rest of this page writes
+`scanx`.
 
 ## Documentation
 
@@ -265,8 +256,8 @@ is not in the latest recorded scan of the project's main branch (`main`, else
 JSON output). With no main-branch scan yet it passes with a warning.
 
 ```yaml
-# GitHub Actions
-- run: npx @scanx-sec/cli scan --fail-on-new --require-history --branch "$GITHUB_HEAD_REF"
+# GitHub Actions, after a step that builds scanx in $RUNNER_TEMP/scanx (see the user guide, section 9)
+- run: node "$RUNNER_TEMP/scanx/packages/cli/dist/main.js" scan --fail-on-new --require-history --branch "$GITHUB_HEAD_REF"
   env:
     SCANX_DB_URL: ${{ secrets.SCANX_DB_URL }}
 ```
@@ -445,7 +436,7 @@ npm workspaces under `packages/`: `core` (types, config, pipeline), `parser`
 executors), `rules` (the built-in YAML rule pack), `sast` / `secrets`
 (analyzers), `sca` (dependency advisories), `reporters` (console / json / sarif / pdf output), `ai` (optional triage
 providers), `history` (scan history in PostgreSQL), `cli` (the `scanx`
-command, published as package name `@scanx-sec/cli`).
+command, package name `@scanx-sec/cli`).
 
 ## Contributing
 

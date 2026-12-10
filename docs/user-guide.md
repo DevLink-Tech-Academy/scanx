@@ -25,16 +25,8 @@ Contents:
 
 ## 1. Install
 
-You need Node.js 20 or later. Install the `scanx` command from npm:
-
-```sh
-npm install -g @scanx-sec/cli
-scanx --version
-```
-
-Or run it without installing, with `npx @scanx-sec/cli` in place of `scanx`.
-
-To build from source instead (git is also needed), clone the repository:
+You need Node.js 20 or later and git. scanx is not on the npm registry yet, so
+install it from source. Clone the repository and build it:
 
 ```sh
 git clone https://github.com/DevLink-Tech-Academy/scanx.git
@@ -44,9 +36,12 @@ npm run build
 ```
 
 The CLI is then at `packages/cli/dist/main.js`. The rest of this guide writes
-`scanx` for short. When running from source, get that with one of:
+`scanx` for short. Get that with one of:
 
 ```sh
+# any platform: link the command onto your PATH (run once; may need sudo on Linux / macOS)
+cd packages/cli && npm link
+
 # Linux / macOS: an alias in your shell profile
 alias scanx='node /path/to/scanx/packages/cli/dist/main.js'
 
@@ -254,8 +249,8 @@ go to standard error, so piping the report is safe); PDF always needs
 
 ## 9. Run in CI
 
-The simplest gate runs scanx from npm on the checked-out code.
-For GitHub Actions:
+The simplest gate builds scanx from source, outside the workspace, and runs
+it on the checked-out code. For GitHub Actions:
 
 ```yaml
 name: scanx
@@ -270,10 +265,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 20
+      - name: Build scanx
+        run: |
+          git clone --depth 1 --branch v0.1.0 https://github.com/DevLink-Tech-Academy/scanx.git "$RUNNER_TEMP/scanx"
+          cd "$RUNNER_TEMP/scanx"
+          npm ci
+          npm run build
       - name: Scan
         env:
           SCANX_HISTORY: "off"   # a CI runner is thrown away: nothing to keep history in
-        run: npx --yes @scanx-sec/cli@0.1.0 scan . --strict --format sarif --output scanx.sarif
+        run: node "$RUNNER_TEMP/scanx/packages/cli/dist/main.js" scan . --strict --format sarif --output scanx.sarif
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v7
@@ -282,8 +283,9 @@ jobs:
           path: scanx.sarif
 ```
 
-The job fails when the scan exits non-zero. The version is pinned so a new
-release cannot change your results unannounced; raise it when you choose to.
+The job fails when the scan exits non-zero. The clone is pinned to a
+release tag so a new release cannot change your results unannounced; raise it
+when you choose to.
 
 Tips:
 

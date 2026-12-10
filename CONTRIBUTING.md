@@ -77,7 +77,8 @@ Apache License, Version 2.0 (see [LICENSE](LICENSE)).
 - A few tests spawn the CLI as a real subprocess and do need `dist/`. It is
   built once in `vitest.global-setup.ts` before any test file runs, so
   `npx vitest run` is safe on a fresh clone.
-- The packages are published to npm under the `@scanx-sec` scope with
+- The packages are not on npm yet; users install from source. When they are
+  published, it is under the `@scanx-sec` scope with
   `node scripts/publish.mjs` (maintainers only). The unscoped `scanx` package
   on npm is an unrelated project.
 - On a slow or busy machine a few tests that spawn git can time out when run
